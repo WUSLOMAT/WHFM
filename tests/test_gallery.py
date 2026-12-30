@@ -54,6 +54,7 @@ class GalleryTest(unittest.TestCase):
         self.map = {"id":"castle", "name":"Castle", "kind":"map", "games":["Halo3"], "version":1,
                     "size":len(data), "sha256":hashlib.sha256(data).hexdigest(), "description":"Friday", "thumbnail":None}
         self.assets = {"castle.zip":data}
+        self.catalog = [self.map]
         self.requested = []
         self.enterContext(patch.object(gallery, "GALLERY_REPOSITORY", "Test/WHFM"))
         self.enterContext(patch.object(gallery, "asset", self.asset))
@@ -68,7 +69,7 @@ class GalleryTest(unittest.TestCase):
         self.assertEqual(repository, "Test/WHFM")
         self.requested.append(filename)
         if filename == "catalog.json":
-            data = json.dumps({"format":1, "items":[self.map]}).encode()
+            data = json.dumps({"format":1, "items":self.catalog}).encode()
         else:
             data = self.assets[filename]
         with BytesIO(data) as stream:
@@ -103,6 +104,77 @@ class GalleryTest(unittest.TestCase):
         self.assertFalse(result["packs"])
         with self.assertRaises(HTTPError):
             self.request("import/apply", id=preview["id"])
+
+    def test_single_variants_and_pack_share_entries_originals_and_pictures_in_either_order(self):
+        creator = Library(self.root / "creator")
+        self.addCleanup(creator.close)
+        mcc = self.root / "author-mcc"
+        folder = mcc / "LocalFiles" / "author" / "Halo3" / "Map"
+        folder.mkdir(parents=True)
+        variants = {"alpha": fixtures.sample("Alpha", map_id=300), "beta": fixtures.sample("Beta", map_id=300)}
+        for name, data in variants.items():
+            (folder / f"{name}.mvar").write_bytes(data)
+        creator.save_settings({"mcc_root": str(mcc), "never_lookup": True})
+        ids = creator.archive_sources(list(creator.sources))["entry_ids"]
+        self.assertEqual(len(ids), 2)
+        for key in ids:
+            creator.add_screenshot(key, "example.png", fixtures.PNG)
+
+        self.catalog = []
+
+        def publish(selection, name, as_pack=False):
+            package = sharing.prepare(creator, selection=selection, pack={"name": name} if as_pack else None)
+            try:
+                self.assertEqual(package.preview["pictures"], len(selection))
+                identifier = package.project.source if as_pack else name.lower()
+                package.file.seek(0)
+                data = package.file.read()
+            finally:
+                package.close()
+            self.assets[identifier + ".zip"] = data
+            item = dict(self.map, id=identifier, name=name, kind="pack" if as_pack else "map",
+                        size=len(data), sha256=hashlib.sha256(data).hexdigest())
+            self.catalog.append(item)
+            return item
+
+        singles = [publish([e["id"]], e["metadata"]["name"]) for e in creator.state()["entries"]]
+        pack = publish(ids, "Both variants", as_pack=True)
+        for order, additions in (([*singles, pack], [1, 1, 0]), ([pack, *singles], [2, 0, 0])):
+            first = order[0]["kind"]
+            with self.subTest(first=first):
+                self.request("settings", archive_root=str(self.root / f"recipient-{first}"))
+                catalog = self.request("gallery/list", connect=True)
+                self.assertEqual(catalog["items"], self.catalog)
+                seen = {}
+                for item, added in zip(order, additions, strict=True):
+                    preview = self.request("gallery/preview", session=f"visit-{first}-{item['id']}",
+                                           gallery_session=catalog["session"], id=item["id"], sha256=item["sha256"])
+                    self.assertEqual((preview["new"], preview["pictures"]), (added, added))
+                    self.assertEqual(preview["changes"], bool(added) or item is pack)
+                    if preview["changes"]:
+                        self.request("import/apply", id=preview["id"])
+                    else:
+                        self.request("import/discard", id=preview["id"])
+                    state = self.library.state()
+                    self.assertEqual(len(state["entries"]), len(seen) + added)
+                    for entry in state["entries"]:
+                        name = entry["metadata"]["name"].lower()
+                        original, = entry["originals"]
+                        shot, = entry["screenshots"]
+                        self.assertEqual(Path(original["path"]).read_bytes(), variants[name])
+                        self.assertTrue(self.library.screenshot_path(shot["id"]).is_file())
+                        identity = entry["id"], original["path"], shot["id"]
+                        self.assertEqual(seen.setdefault(name, identity), identity)
+                self.assertEqual(set(seen), set(variants))
+                received, = state["packs"]
+                self.assertFalse(received["owned"])
+                self.assertEqual(received["source_id"], pack["id"])
+                edition, = received["versions"]
+                self.assertCountEqual([row["entry_id"] for row in edition["items"]], [v[0] for v in seen.values()])
+                self.assertEqual(len(list((self.library.archive / "files").glob("*/*.mvar"))), 2)
+                self.assertEqual(len(list((self.library.archive / "images").glob("*/*.webp"))), 2)
+                self.assertFalse(self.request("gallery/status")["preference"])
+                self.assertIsNone(self.request("updates")["preference"])
 
     def test_changed_bytes_and_wrong_type_never_become_an_import(self):
         for mismatch in ("contents", "type"):

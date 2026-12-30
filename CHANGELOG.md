@@ -2,6 +2,8 @@
 
 ## English
 
+0.31.8 connects the optional gallery to the WHFM repository. You can preview a whole pack or an individual map before importing it. The Mac guide explains the warning that can appear after a download.
+
 0.31.7 adds optional GitHub release notifications and a macOS browser preview to the Windows ZIP.
 
 - You can choose whether to check for newer WHFM releases. Download updates from the release page and extract them into a new folder.
@@ -288,6 +290,8 @@ Cards show the variant's date at the bottom right, with time from detail level 3
 0.15.1: Rebuilding screenshots preserves the previous versions if writing fails; images already completed stay completed. Pending uploads remain tied to their original library and are refused if the library changed. Quick display changes save in click order. **Clear filters** resets the remembered filters; **In MCC / Not in MCC** includes every profile and Temporary. The default target's label follows language changes without clearing unsaved settings.
 
 ## Deutsch
+
+0.31.8 verbindet die optionale Online-Galerie mit dem WHFM-Repository. Vor dem Import kannst du ein ganzes Paket oder eine einzelne Karte prüfen. Die Mac-Anleitung erklärt die Warnung, die nach einem Download erscheinen kann.
 
 0.31.7 bietet auf Wunsch Hinweise auf neue GitHub-Versionen und bringt die Mac-Testfassung im selben ZIP mit.
 

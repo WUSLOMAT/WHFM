@@ -19,10 +19,13 @@ WHFM | Getting started
 
 Only run programs you received from a trusted source.
 
-macOS browser preview · Python 3.12 or later required
+macOS browser preview · Requires Python 3.12 or later
 Use synthetic data only. Extract the entire ZIP into a new folder.
-Read docs/macos.md and run start.command. The first setup needs Pillow.
-Keep Terminal open. Press Control+C there to stop WHFM.
+Read docs/macos.md and open start.command to start the preview.
+macOS may block start.command after download. If Apple cannot verify it,
+choose Done to keep the file.
+The launcher asks before setting up Pillow. Keep Terminal open.
+Press Control+C in Terminal to stop WHFM.
 
 ------------------------------------------------------------------------
 
@@ -43,10 +46,13 @@ WHFM | Erste Schritte
 
 Starte Programme nur aus einer vertrauten Quelle.
 
-macOS-Testfassung im Browser · Python ab 3.12 erforderlich
+Mac-Testfassung im Browser · Python ab 3.12 erforderlich
 Nur mit künstlichen Daten testen. Entpacke das ZIP in einen neuen Ordner.
-Lies docs/macos.md und starte start.command. Die Einrichtung braucht Pillow.
-Lass das Terminal offen. Mit Ctrl+C beendest du dort WHFM.
+Lies docs/macos.md und öffne start.command, um die Testfassung zu starten.
+macOS kann start.command nach dem Download blockieren. Kann Apple die Datei
+nicht prüfen, wähle „Fertig“, um die Datei zu behalten.
+Der Starter fragt vor der Einrichtung von Pillow nach. Lass das Terminal
+geöffnet. Mit Ctrl+C beendest du dort WHFM.
 
 ------------------------------------------------------------------------
 
@@ -71,8 +77,11 @@ Ejecuta solo programas que procedan de una fuente de confianza.
 
 Vista previa en el navegador para macOS · Requiere Python 3.12 o posterior
 Usa solo datos de prueba. Extrae todo el ZIP en una carpeta nueva.
-Lee docs/macos.md y ejecuta start.command. La instalación requiere Pillow.
-Deja abierta la Terminal. Pulsa Control+C allí para cerrar WHFM.
+Lee docs/macos.md y abre start.command para iniciar la vista previa.
+macOS puede bloquear start.command tras la descarga. Si Apple no puede
+verificar el archivo, cierra el aviso sin borrar el archivo.
+El lanzador pide permiso antes de instalar Pillow. Deja abierta la Terminal.
+Pulsa Control+C allí para cerrar WHFM.
 
 ------------------------------------------------------------------------
 
@@ -96,8 +105,11 @@ Ne lancez que des programmes reçus d’une source de confiance.
 
 Aperçu dans le navigateur sur macOS · Python 3.12 ou ultérieur requis
 Utilisez des données fictives. Extrayez tout le ZIP dans un nouveau dossier.
-Lisez docs/macos.md et lancez start.command. L’installation nécessite Pillow.
-Gardez le Terminal ouvert. Appuyez sur Contrôle+C pour arrêter WHFM.
+Lisez docs/macos.md et ouvrez start.command pour lancer l’aperçu.
+macOS peut bloquer start.command après le téléchargement. Si Apple ne peut
+pas vérifier le fichier, fermez l’alerte sans le supprimer.
+Le lanceur demande votre accord avant d’installer Pillow. Gardez le Terminal
+ouvert. Appuyez sur Contrôle+C pour arrêter WHFM.
 
 ------------------------------------------------------------------------
 
@@ -121,8 +133,11 @@ Avvia solo programmi che hai ricevuto da una fonte affidabile.
 
 Anteprima nel browser su macOS · Richiede Python 3.12 o successivo
 Usa solo dati fittizi. Estrai tutto lo ZIP in una nuova cartella.
-Leggi docs/macos.md e avvia start.command. Per la configurazione serve Pillow.
-Lascia aperto il Terminale. Premi Ctrl+C nel Terminale per chiudere WHFM.
+Leggi docs/macos.md e apri start.command per avviare l’anteprima.
+macOS può bloccare start.command dopo il download. Se Apple non riesce a
+verificare il file, chiudi l’avviso senza eliminare il file.
+Il programma chiede conferma prima di installare Pillow. Lascia aperto il
+Terminale. Premi Ctrl+C nel Terminale per chiudere WHFM.
 
 ------------------------------------------------------------------------
 
@@ -146,8 +161,11 @@ Kjør bare programmer du har fått fra noen du stoler på.
 
 Forhåndsvisning i nettleseren på macOS · Krever Python 3.12 eller nyere
 Bruk bare fiktive data. Pakk ut hele ZIP-filen i en ny mappe.
-Les docs/macos.md og kjør start.command. Oppsettet krever Pillow.
-La Terminal være åpen. Trykk på Ctrl+C der for å stoppe WHFM.
+Les docs/macos.md og åpne start.command for å starte forhåndsvisningen.
+macOS kan blokkere start.command etter nedlasting. Hvis Apple ikke kan
+kontrollere filen, lukker du varselet uten å slette filen.
+Du blir spurt før Pillow installeres. La Terminal være åpen.
+Trykk på Ctrl+C der for å stoppe WHFM.
 
 ------------------------------------------------------------------------
 
@@ -171,8 +189,11 @@ Uruchamiaj tylko programy z zaufanego źródła.
 
 Wersja testowa w przeglądarce na macOS · Wymaga Pythona 3.12 lub nowszego
 Używaj tylko fikcyjnych danych. Rozpakuj cały ZIP do nowego folderu.
-Przeczytaj docs/macos.md i uruchom start.command. Instalacja wymaga Pillow.
-Zostaw Terminal otwarty. Aby zamknąć WHFM, naciśnij w nim Ctrl+C.
+Przeczytaj docs/macos.md i otwórz start.command, aby uruchomić wersję testową.
+macOS może zablokować plik start.command po pobraniu. Jeśli Apple nie może
+zweryfikować pliku, zamknij komunikat bez usuwania pliku.
+Program poprosi o zgodę przed instalacją Pillow. Zostaw Terminal otwarty.
+Aby zamknąć WHFM, naciśnij w nim Ctrl+C.
 
 ------------------------------------------------------------------------
 
@@ -196,8 +217,11 @@ Execute só programas que vieram de alguém em quem você confia.
 
 Prévia no navegador para macOS · Requer Python 3.12 ou mais recente
 Use apenas dados fictícios. Extraia todo o ZIP em uma nova pasta.
-Leia docs/macos.md e execute start.command. A configuração requer o Pillow.
-Mantenha o Terminal aberto. Pressione Control+C nele para encerrar o WHFM.
+Leia docs/macos.md e abra start.command para iniciar a prévia.
+O macOS pode bloquear start.command após o download. Se a Apple não puder
+verificar o arquivo, feche o aviso sem apagar o arquivo.
+O programa pede permissão antes de instalar o Pillow. Mantenha o Terminal
+aberto. Pressione Control+C nele para encerrar o WHFM.
 
 ------------------------------------------------------------------------
 
@@ -221,5 +245,8 @@ WHFM | Начало работы
 
 Тестовая версия в браузере для macOS · Требуется Python 3.12 или новее
 Используйте только вымышленные данные. Распакуйте весь ZIP в новую папку.
-См. docs/macos.md и запустите start.command. Для установки нужен Pillow.
-Оставьте Терминал открытым. Чтобы завершить WHFM, нажмите в нём Ctrl+C.
+Прочитайте docs/macos.md и откройте start.command для запуска тестовой версии.
+После загрузки macOS может заблокировать start.command. Если Apple не удалось
+проверить файл, закройте предупреждение, сохранив файл.
+Перед установкой Pillow программа запросит разрешение. Оставьте Терминал
+открытым. Чтобы завершить WHFM, нажмите в нём Ctrl+C.

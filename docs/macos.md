@@ -10,12 +10,26 @@ WHFM checks newly archived originals, files from data ZIPs and list copies again
 
 After an interrupted archive operation, WHFM uses its journal to verify temporary files. It reports unresolved archive parts and keeps complete originals without a catalog entry. It can retry one blocked repair while other originals remain available. Back up the library including hidden work folders before attempting manual recovery. After an interrupted installation, a scan reports `.whfm-part` files older than ten minutes in MCC and Reclaimer destination folders when no copy is running. WHFM keeps these files because another application or library may still own them.
 
+## If macOS blocks start.command
+
+The WHFM browser preview uses a shell script. It has no Apple Developer ID signature or notarization. After an internet download, macOS may stop **start.command** before Terminal opens, even if the script has execute permission.
+
+If Apple says it cannot verify the file, choose **Done** to close the alert and keep the file. **Move to Trash** removes the launcher. Check that the ZIP came from the [WHFM release page](https://github.com/WUSLOMAT/WHFM/releases) and compare its SHA-256 with the value for that release. A matching checksum confirms the download matches the published ZIP. Apple’s verification is a separate check.
+
+Read [Apple’s explanation of macOS alerts](https://support.apple.com/en-us/102445) before deciding whether to continue. Only proceed if you trust the source and have verified the download. If macOS reports malware or a damaged file, stop. Keep the system’s security protections enabled.
+
+### Deutsch
+
+Wenn macOS meldet, dass Apple **start.command** nicht prüfen konnte, kann der Start schon vor dem Terminal scheitern. Mit **Fertig** schließt du die Meldung und behältst die Datei. **In den Papierkorb legen** entfernt den Starter. Prüfe die Herkunft der ZIP und vergleiche ihre SHA-256-Prüfsumme mit der Angabe beim [WHFM-Release](https://github.com/WUSLOMAT/WHFM/releases). Eine passende Prüfsumme bestätigt, dass die ZIP mit der veröffentlichten Datei übereinstimmt. Sie ersetzt Apples Prüfung nicht.
+
+Lies [Apples Hinweise zu dieser Warnung](https://support.apple.com/de-de/102445). Fahre nur fort, wenn du der Quelle vertraust und den Download geprüft hast. Meldet macOS Schadsoftware oder eine beschädigte Datei, brich den Start ab. Lass den Systemschutz eingeschaltet.
+
 ## First start from the shared ZIP
 
 Extract the entire WHFM ZIP into a writable local folder. Keep the files together. The Mac preview uses the same program files as the Windows app and runs in your browser. The included Windows runtime works only on Windows.
 
 1. Install [Python for macOS](https://www.python.org/downloads/macos/) 3.12 or newer if you do not already have it. WHFM does not install Python.
-2. Double-click **start.command** in the extracted folder. Terminal opens. You can also run `./start.command` in Terminal from that folder. If the file lost its executable bit, run `chmod +x start.command` first.
+2. Double-click **start.command** in the extracted folder. If macOS stops the launch, see [the warning above](#if-macos-blocks-startcommand). When the script starts, Terminal shows the setup prompt or the address of the running service.
 3. Review the setup prompt. Type `y` or `yes` and press Return to create a private `.venv` in the WHFM folder and install the Pillow version from `requirements.txt`. The first installation normally needs an internet connection. Press Return alone to cancel without installing anything.
 
 Once Python and Pillow with ImageCms and WebP are ready, WHFM starts. Further launches reuse the environment without a setup download. If Pillow installation failed, check the connection and open **start.command** again. WHFM asks again before installing. For a broken environment, extract a fresh copy of the ZIP into a new folder. Keep your test library separate.

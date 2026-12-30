@@ -16,7 +16,7 @@ from .games import GAMES
 from .library import LibraryError
 
 # Chosen at publication, independently of the program's latest release.
-GALLERY_REPOSITORY = None
+GALLERY_REPOSITORY = "WUSLOMAT/WHFM"
 MAX_CATALOG = 2 * 1024 * 1024
 MAX_THUMBNAIL = 256 * 1024
 MAX_ASSET = 2 * 1024 ** 3 - 1

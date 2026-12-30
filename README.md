@@ -1,8 +1,10 @@
 # Wuslo's Halo File Manager (WHFM)
 
-**0.31.7 · Windows x64 · macOS browser preview** · [Deutsch](#schnellstart) · [What's new](CHANGELOG.md)
+**0.31.8 · Windows x64 · macOS browser preview** · [Deutsch](#schnellstart) · [What's new](CHANGELOG.md)
 
-[Download WHFM](https://github.com/WUSLOMAT/WHFM/releases/latest) · Choose **WHFM-0.31.7.zip** under Assets. Extract the whole ZIP into a new folder. On Windows, open **WHFM.exe**. On a Mac, read the [preview guide](docs/macos.md) before opening **start.command**.
+[Download WHFM](https://github.com/WUSLOMAT/WHFM/releases/latest) · Choose the versioned **WHFM ZIP** under Assets. Extract the whole ZIP into a new folder. On Windows, open **WHFM.exe**.
+
+**Mac preview** · Requires Python 3.12 or later. macOS may block the unsigned **start.command** after download. If Apple cannot verify it, choose **Done** and read the [Mac guide](docs/macos.md#if-macos-blocks-startcommand) before continuing.
 
 Save a favorite Forge map before it disappears from the temporary files in Halo: The Master Chief Collection. Organize variants into folders, compare versions, and put the ones you want back in your MCC profile. You can also keep game types, films and screenshots in the same local library.
 
@@ -60,7 +62,11 @@ Online creator lookup is optional. It sends creators' Xbox IDs to PlayerDB when 
 
 ## Schnellstart
 
-Lade im [GitHub-Release](https://github.com/WUSLOMAT/WHFM/releases/latest) unter **Assets** die Datei **WHFM-0.31.7.zip** herunter und entpacke sie vollständig in einen neuen Ordner. Auf dem Mac dient **start.command** als Browser-Testfassung. Du brauchst Python ab 3.12 und beim ersten Einrichten Pillow. Verwende nur künstliche Testdaten. Siehe [Mac-Anleitung](docs/macos.md).
+Lade im [GitHub-Release](https://github.com/WUSLOMAT/WHFM/releases/latest) unter **Assets** die WHFM-ZIP mit Versionsnummer herunter und entpacke sie vollständig in einen neuen Ordner.
+
+**Mac-Testfassung** · Du brauchst Python ab 3.12. Verwende nur künstliche Testdaten. macOS kann den unsignierten Starter **start.command** nach dem Download blockieren. Kann Apple die Datei nicht prüfen, wähle **Fertig** und lies zuerst die [Mac-Anleitung](docs/macos.md#deutsch). Der Starter fragt vor der Einrichtung von Pillow nach.
+
+Unter **Online-Galerie → Von GitHub laden** kannst du Pakete und einzelne Dateien ansehen. Mit **Herunterladen und prüfen** öffnest du die Vorschau. Erst nach Bestätigung übernimmt WHFM die Auswahl. **Einstellungen → Updates → Nach Paket-Updates suchen** prüft empfangene Pakete auf neue Ausgaben. Für einzeln importierte Karten gibt es keinen Pakethinweis.
 
 Beim ersten Start kannst du entscheiden, ob WHFM auf GitHub nach Programm-Updates suchen soll. Du kannst diese Wahl unter **Einstellungen → Updates** ändern. Der Hinweis öffnet die Downloadseite. Entpacke die neue Version in einen eigenen Ordner.
 
@@ -93,6 +99,10 @@ For a separate library, pass `--state-dir` and a free `--port` to the launcher. 
 ```powershell
 .\start.cmd --port 5180 --state-dir "$env:LOCALAPPDATA\WHFM-Example"
 ```
+
+## Online gallery
+
+Choose **Online gallery → Load from GitHub** to browse the available packs and individual files. Choose **Download and preview** to inspect a file before importing it. You can enable pack update notices separately under **Settings → Updates**. A pack update requires a matching pack ID and a newer version. Downloading individual maps alone does not subscribe you to updates for the full pack.
 
 ## Program updates
 

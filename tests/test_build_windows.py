@@ -83,6 +83,14 @@ class WindowsDownloadTest(unittest.TestCase):
                 guide = package.read("START.txt").decode()
                 self.assertIn("start.command", guide)
                 self.assertIn("docs/macos.md", guide)
+                self.assertIn("https://support.apple.com/de-de/102445", package.read("docs/macos.md").decode())
+                self.assertIn("https://support.apple.com/en-us/102445", package.read("docs/macos.md").decode())
+                for language, words in texts.TEXTS.items():
+                    for key in ("portable_guide", "start_guide"):
+                        with self.subTest(language=language, guide=key):
+                            if words.get(key):
+                                for term in ("start.command", "Apple", "docs/macos.md"):
+                                    self.assertIn(term, words[key])
                 self.assertNotEqual(guide, texts.start_guide())
                 for words in texts.TEXTS.values():
                     if words.get("portable_guide"):

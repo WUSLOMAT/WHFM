@@ -12,7 +12,8 @@ Keep backups private. Closing the browser tab can leave the local service runnin
 
 - **Program updates** are optional. If enabled under **Settings → Updates**, WHFM requests public release information for `WUSLOMAT/WHFM` from GitHub on startup and periodically while running. The check sends no library files, account credentials or player IDs. You choose whether to follow the release link.
 - **Creator names** are a separate choice. Starting an online lookup sends creator Xbox IDs to [PlayerDB](https://playerdb.co/), one at a time. Answers are saved in the library. Use **Cancel lookup** to stop further requests or **Settings → Creators → Never look up online** to disable them. A request already sent cannot be recalled.
-- **Pack updates and the online gallery** have no source configured in this build.
+- **Online gallery** connects to the separate `whfm-gallery` release in `WUSLOMAT/WHFM` when you choose **Load from GitHub**. WHFM retrieves the catalog and preview images. Selecting **Download and preview** requests that item's ZIP. GitHub and its download service receive requests for those files. Previewing a download leaves your library unchanged until you confirm the import.
+- **Pack updates** are optional and separate from program updates. If enabled, WHFM periodically fetches the gallery catalog and compares versions on your computer. It does not send GitHub a list of the packs in your library. New pack versions require your confirmation.
 - **Installation** of Python dependencies for a source checkout or the Mac preview can contact the configured Python package index. The Windows application ZIP includes its own runtime.
 
 External services receive network information such as your IP address. See [GitHub’s privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement) for GitHub’s handling of requests.
