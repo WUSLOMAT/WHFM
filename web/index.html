@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="en" data-style="green" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101613">
+  <script>
+    // settings.json is authoritative; this copy only avoids a flash of the default look before /api/state answers.
+    try { const look = JSON.parse(localStorage.getItem("whfm-look")) || {}; if (look.style) document.documentElement.dataset.style = look.style; if (look.theme) document.documentElement.dataset.theme = look.theme; } catch {}
+  </script>
+  <title>Wuslo's Halo File Manager</title>
+  <link id="favicon" rel="icon" type="image/svg+xml" href="/brand/favicon.svg">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/share.js" defer></script>
+  <script src="/versions.js" defer></script>
+  <script src="/packs.js" defer></script>
+  <script src="/updates.js" defer></script>
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="/" aria-label="WHFM home"><span class="brand-mark"><svg viewBox="2 6 44.4 38" aria-hidden="true" focusable="false"><defs><clipPath id="brand-mark-back"><rect x="-10" y="-20" width="68" height="47" transform="rotate(-14 24.2 27)"/></clipPath><clipPath id="brand-mark-front"><rect x="-10" y="27" width="68" height="30" transform="rotate(-14 24.2 27)"/></clipPath><clipPath id="brand-mark-page"><path d="M14 6.5h15l8.5 8.5v25.5a3 3 0 0 1-3 3h-20.5a3 3 0 0 1-3-3v-31a3 3 0 0 1 3-3z"/></clipPath></defs><g clip-path="url(#brand-mark-back)"><ellipse cx="24.2" cy="27" rx="21" ry="6.2" transform="rotate(-14 24.2 27)" style="fill:none;stroke:var(--accent,#b5ed85);stroke-width:2.4"/></g><path d="M14 6.5h15l8.5 8.5v25.5a3 3 0 0 1-3 3h-20.5a3 3 0 0 1-3-3v-31a3 3 0 0 1 3-3z" style="fill:var(--accent,#b5ed85)"/><path d="M29 6.5v6a2.5 2.5 0 0 0 2.5 2.5h6z" style="fill:var(--accent-ink,#172411);opacity:.28"/><polygon points="9,12 15,12 18.8,27.2 22,17 26,17 29.2,27.2 33,12 39,12 32,36 27,36 24,24.6 21,36 16,36" transform="translate(24.2 25) scale(0.6) translate(-24 -24)" style="fill:var(--accent-ink,#172411)"/><g clip-path="url(#brand-mark-front)"><ellipse cx="24.2" cy="27" rx="21" ry="6.2" transform="rotate(-14 24.2 27)" style="fill:none;stroke:var(--accent,#b5ed85);stroke-width:2.4"/><g clip-path="url(#brand-mark-page)"><ellipse cx="24.2" cy="27" rx="21" ry="6.2" transform="rotate(-14 24.2 27)" style="fill:none;stroke:var(--accent,#b5ed85);stroke-width:5"/><ellipse cx="24.2" cy="27" rx="21" ry="6.2" transform="rotate(-14 24.2 27)" style="fill:none;stroke:var(--accent-ink,#172411);stroke-width:2.4"/></g></g></svg></span><span><span class="wordmark"><span class="w"><i></i><span class="t">W</span></span><span class="hfm"><span class="t">HFM</span></span></span><small><span>WUSLO'S </span><span>HALO FILE </span><span>MANAGER</span></small></span></a>
+    <nav aria-label="Main">
+      <div class="nav-group"><button type="button" class="nav-item nav-area" data-view="library" data-kind="all"><span class="nav-icon nav-svg" aria-hidden="true"><span class="icon-dark"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 2h10a5 5 0 0 1 5 5v10a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5V7a5 5 0 0 1 5-5z M8.253 7.352L9.796 12.908L10.817 10.662A1.3 1.3 0 0 1 13.183 10.662L14.204 12.908L15.747 7.352A1.3 1.3 0 0 1 18.253 8.048L15.753 17.048A1.3 1.3 0 0 1 13.317 17.238L12 14.342L10.683 17.238A1.3 1.3 0 0 1 8.247 17.048L5.747 8.048A1.3 1.3 0 0 1 8.253 7.352Z" fill="currentColor" fill-rule="evenodd" stroke="none"/></svg></span><span class="icon-light"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M7 7.7l2.5 9 2.5-5.5 2.5 5.5 2.5-9"/></svg></span></span><span data-i18n="library">Library</span><span class="count" data-count="library-all">0</span></button><div class="nav-sub"><button type="button" class="nav-item nav-kind" data-view="library" data-kind="map"><span class="kind-icon" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.25 3.25 7.75 12 12.25 20.75 7.75z M3.25 12.05 12 16.55 20.75 12.05 M3.25 16.35 12 20.85 20.75 16.35"/></svg></span><span data-i18n="map_variants">Map variants</span><span class="count" data-count="library-map">0</span></button><button type="button" class="nav-item nav-kind" data-view="library" data-kind="gametype"><span class="kind-icon" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path stroke-width="2.15" d="M4.6 5.1H13M17 5.1H19.4M4.6 12H7M11 12H19.4M4.6 18.9H13.55M17.55 18.9H19.4"/><circle cx="15" cy="5.1" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="15.55" cy="18.9" r="2"/></svg></span><span data-i18n="game_types">Game types</span><span class="count" data-count="library-gametype">0</span></button><button type="button" class="nav-item nav-kind" data-view="library" data-kind="film"><span class="kind-icon" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.75" y="3" width="16.5" height="18" rx="2"/><path d="M7.75 3v18 M16.25 3v18 M3.75 7.5h4 M3.75 12h4 M3.75 16.5h4 M16.25 7.5h4 M16.25 12h4 M16.25 16.5h4"/><path d="M7.75 12h8.5" stroke-width="1.1"/></svg></span><span data-i18n="films">Films</span><span class="count" data-count="library-film">0</span></button><button type="button" class="nav-item nav-kind" data-view="library" data-kind="playlist" id="library-playlist-nav" hidden><span class="kind-icon" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19.6 13.4a7.8 7.8 0 1 1-1.9-6.9"/><path d="M18.6 3.2v3.6h-3.6"/><path d="M8.8 10.2h6.4M8.8 13.8h4.2"/></svg></span><span data-i18n="playlists">Playlists</span><span class="count" data-count="library-playlist">0</span></button></div></div>
+      <div class="nav-group"><button type="button" class="nav-item nav-area" data-view="discover" data-kind="all"><span class="nav-icon nav-svg" aria-hidden="true"><span class="icon-dark"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.901 14.2 2.948 15.5 3.206 17.1 3.732 17.8 4.783 18.5 5.824 19.1 6.875 19.5 7.926 19.6 8.967 19.55 9.492 19 10.018 19.1 11.069 19.3 12.119 19.45 13.17 19.75 14.221 19.95 15.272 19.8 15.75 19.1 16.323 19 17.374 18.1 17.851 17.3 18.902 16.7 19.332 15 19.542 14.5 20.488 13.9 21.004 13.6 21.099 12 21.099 10.4 21.099 10.1 21.004 9.5 20.488 9 19.542 7.3 19.332 6.7 18.902 5.9 17.851 5 17.374 4.9 16.323 4.2 15.75 4.05 15.272 4.25 14.221 4.55 13.17 4.7 12.119 4.9 11.069 5 10.018 4.45 9.492 4.4 8.967 4.5 7.926 4.9 6.875 5.5 5.824 6.2 4.783 6.9 3.732 8.5 3.206 9.8 2.948z M12 9.01 16.41 9.01 17.22 9.55 17.22 13.25 16.68 14.85 15.51 15.42 14.88 15.48 14.34 15.2 13.17 14.6 12.54 14 12 13.61 11.46 14 10.83 14.6 9.66 15.2 9.12 15.48 8.49 15.42 7.32 14.85 6.78 13.25 6.78 9.55 7.59 9.01z" fill="currentColor" stroke="none" fill-rule="evenodd"/></svg></span><span class="icon-light"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.901 14.2 2.948 15.5 3.206 17.1 3.732 17.8 4.783 18.5 5.824 19.1 6.875 19.5 7.926 19.6 8.967 19.55 9.492 19 10.018 19.1 11.069 19.3 12.119 19.45 13.17 19.75 14.221 19.95 15.272 19.8 15.75 19.1 16.323 19 17.374 18.1 17.851 17.3 18.902 16.7 19.332 15 19.542 14.5 20.488 13.9 21.004 13.6 21.099 12 21.099 10.4 21.099 10.1 21.004 9.5 20.488 9 19.542 7.3 19.332 6.7 18.902 5.9 17.851 5 17.374 4.9 16.323 4.2 15.75 4.05 15.272 4.25 14.221 4.55 13.17 4.7 12.119 4.9 11.069 5 10.018 4.45 9.492 4.4 8.967 4.5 7.926 4.9 6.875 5.5 5.824 6.2 4.783 6.9 3.732 8.5 3.206 9.8 2.948z"/><path d="M12 9.01 16.41 9.01 17.22 9.55 17.22 13.25 16.68 14.85 15.51 15.42 14.88 15.48 14.34 15.2 13.17 14.6 12.54 14 12 13.61 11.46 14 10.83 14.6 9.66 15.2 9.12 15.48 8.49 15.42 7.32 14.85 6.78 13.25 6.78 9.55 7.59 9.01z" fill="currentColor" stroke="none"/></svg></span></span><span data-i18n="discover">MCC files</span><span class="count" data-count="discover-all">0</span></button><div class="nav-sub"><button type="button" class="nav-item nav-kind" data-view="discover" data-kind="map"><span class="kind-icon" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.25 3.25 7.75 12 12.25 20.75 7.75z M3.25 12.05 12 16.55 20.75 12.05 M3.25 16.35 12 20.85 20.75 16.35"/></svg></span><span data-i18n="map_variants">Map variants</span><span class="count" data-count="discover-map">0</span></button><button type="button" class="nav-item nav-kind" data-view="discover" data-kind="gametype"><span class="kind-icon" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path stroke-width="2.15" d="M4.6 5.1H13M17 5.1H19.4M4.6 12H7M11 12H19.4M4.6 18.9H13.55M17.55 18.9H19.4"/><circle cx="15" cy="5.1" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="15.55" cy="18.9" r="2"/></svg></span><span data-i18n="game_types">Game types</span><span class="count" data-count="discover-gametype">0</span></button><button type="button" class="nav-item nav-kind" data-view="discover" data-kind="film"><span class="kind-icon" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.75" y="3" width="16.5" height="18" rx="2"/><path d="M7.75 3v18 M16.25 3v18 M3.75 7.5h4 M3.75 12h4 M3.75 16.5h4 M16.25 7.5h4 M16.25 12h4 M16.25 16.5h4"/><path d="M7.75 12h8.5" stroke-width="1.1"/></svg></span><span data-i18n="films">Films</span><span class="count" data-count="discover-film">0</span></button></div></div>
+      <div class="nav-group" id="reclaimer-nav" hidden><button type="button" class="nav-item nav-area" data-view="reclaimer" data-kind="all"><span class="nav-icon nav-svg" aria-hidden="true"><span class="icon-dark"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 2h10a5 5 0 0 1 5 5v10a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5V7a5 5 0 0 1 5-5z M8.5 5.6L8.37 5.61L8.29 5.62L8.16 5.64L8.04 5.68L7.93 5.73L7.85 5.77L7.74 5.84L7.64 5.92L7.55 6.01L7.47 6.11L7.4 6.21L7.33 6.33L7.28 6.44L7.24 6.56L7.22 6.69L7.21 6.77L7.2 6.9L7.2 17.54L7.22 17.71L7.26 17.88L7.32 18.04L7.4 18.19L7.47 18.29L7.58 18.42L7.71 18.53L7.85 18.63L8 18.7L8.12 18.74L8.25 18.78L8.41 18.8L8.54 18.8L8.71 18.78L8.84 18.76L9 18.7L9.15 18.63L9.29 18.53L9.42 18.42L9.5 18.32L9.6 18.19L9.67 18.07L9.7 18L9.73 17.92L9.77 17.8L9.78 17.71L9.8 17.59L9.8 13.85L11.02 13.85L15.03 18.36L15.12 18.46L15.18 18.51L15.29 18.59L15.36 18.63L15.43 18.67L15.55 18.72L15.63 18.75L15.76 18.78L15.92 18.8L16.05 18.8L16.14 18.79L16.3 18.76L16.43 18.73L16.51 18.7L16.58 18.66L16.69 18.6L16.8 18.53L16.9 18.44L16.96 18.38L17.04 18.28L17.09 18.21L17.15 18.1L17.2 17.99L17.25 17.87L17.28 17.74L17.29 17.62L17.3 17.49L17.29 17.36L17.27 17.24L17.24 17.11L17.2 16.99L17.16 16.92L17.08 16.77L16.97 16.64L14.18 13.5L14.42 13.38L14.58 13.29L14.79 13.16L14.94 13.05L15.14 12.9L15.28 12.78L15.45 12.61L15.58 12.47L15.74 12.29L15.85 12.13L15.99 11.93L16.08 11.77L16.22 11.52L16.32 11.29L16.39 11.12L16.46 10.89L16.51 10.7L16.56 10.47L16.59 10.28L16.61 10.04L16.62 9.85L16.62 9.61L16.61 9.42L16.59 9.17L16.56 8.99L16.51 8.75L16.43 8.47L16.37 8.29L16.28 8.07L16.2 7.9L16.08 7.68L15.99 7.52L15.91 7.4L15.77 7.2L15.65 7.06L15.48 6.88L15.24 6.64L15.14 6.55L14.94 6.4L14.79 6.29L14.58 6.16L14.29 6.01L14.07 5.91L13.93 5.86L13.75 5.8L13.52 5.73L13.34 5.69L13.05 5.64L12.81 5.61L12.62 5.6ZM9.8 8.2L12.61 8.2L12.71 8.22L12.92 8.26L13.12 8.33L13.31 8.43L13.48 8.56L13.63 8.71L13.77 8.87L13.82 8.96L13.89 9.11L13.93 9.2L13.98 9.36L14.02 9.57L14.03 9.78L14 9.99L13.95 10.2L13.87 10.4L13.77 10.58L13.63 10.75L13.56 10.82L13.44 10.93L13.35 10.99L13.22 11.07L13.12 11.12L12.97 11.18L12.87 11.21L12.71 11.24L12.61 11.25L12.49 11.25L9.8 11.25Z" fill="currentColor" fill-rule="evenodd" stroke="none"/></svg></span><span class="icon-light"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M8.5 17.5L8.5 6.9 M8.5 6.9L12.5 6.9 M12.5 6.9A2.83 2.83 0 0 1 12.5 12.55 M12.5 12.55L8.5 12.55 M11.6 12.55L16 17.5"/></svg></span></span><span data-i18n="reclaimer">Project Reclaimer</span><span class="count" data-count="reclaimer-all">0</span></button><div class="nav-sub"><button type="button" class="nav-item nav-kind" data-view="reclaimer" data-kind="map"><span class="kind-icon" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.25 3.25 7.75 12 12.25 20.75 7.75z M3.25 12.05 12 16.55 20.75 12.05 M3.25 16.35 12 20.85 20.75 16.35"/></svg></span><span data-i18n="map_variants">Map variants</span><span class="count" data-count="reclaimer-map">0</span></button><button type="button" class="nav-item nav-kind" data-view="reclaimer" data-kind="gametype"><span class="kind-icon" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path stroke-width="2.15" d="M4.6 5.1H13M17 5.1H19.4M4.6 12H7M11 12H19.4M4.6 18.9H13.55M17.55 18.9H19.4"/><circle cx="15" cy="5.1" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="15.55" cy="18.9" r="2"/></svg></span><span data-i18n="game_types">Game types</span><span class="count" data-count="reclaimer-gametype">0</span></button><button type="button" class="nav-item nav-kind" data-view="reclaimer" data-kind="film"><span class="kind-icon" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.75" y="3" width="16.5" height="18" rx="2"/><path d="M7.75 3v18 M16.25 3v18 M3.75 7.5h4 M3.75 12h4 M3.75 16.5h4 M16.25 7.5h4 M16.25 12h4 M16.25 16.5h4"/><path d="M7.75 12h8.5" stroke-width="1.1"/></svg></span><span data-i18n="films">Films</span><span class="count" data-count="reclaimer-film">0</span></button><button type="button" class="nav-item nav-kind" data-view="reclaimer" data-kind="playlist"><span class="kind-icon" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19.6 13.4a7.8 7.8 0 1 1-1.9-6.9"/><path d="M18.6 3.2v3.6h-3.6"/><path d="M8.8 10.2h6.4M8.8 13.8h4.2"/></svg></span><span data-i18n="playlists">Playlists</span><span class="count" data-count="reclaimer-playlist">0</span></button></div></div>
+      <div class="nav-group" id="packs-nav">
+        <button type="button" class="nav-item nav-area" id="packs-button" data-pack-view="mine" aria-controls="packs-view" disabled>
+          <span class="nav-icon" aria-hidden="true">▤</span><span data-i18n="packs">Packs</span><span class="count" id="packs-count">0</span>
+        </button>
+      </div>
+      <div class="nav-group" id="gallery-nav" hidden>
+        <button type="button" class="nav-item nav-area" data-pack-view="gallery" aria-controls="packs-view">
+          <span class="nav-icon" aria-hidden="true">▦</span><span data-i18n="online_gallery">Online gallery</span>
+        </button>
+        <div class="nav-sub">
+          <button type="button" class="nav-item nav-kind" data-gallery-kind="map" data-i18n="map_variants">Map variants</button>
+          <button type="button" class="nav-item nav-kind" data-gallery-kind="gametype" data-i18n="game_types">Game types</button>
+          <button type="button" class="nav-item nav-kind" data-gallery-kind="film" data-i18n="films">Films</button>
+        </div>
+      </div>
+    </nav>
+    <div class="sidebar-bottom">
+      <button id="share-button" class="nav-item" data-title="share_title" data-label="share_title" aria-haspopup="dialog" aria-controls="share-dialog"><span class="nav-icon nav-svg" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 2v14m-4-4 4 4 4-4M15 18V4m-4 4 4-4 4 4"/></svg></span><span data-i18n="share_title">Import / Export</span></button>
+      <button id="settings-button" class="nav-item"><span class="nav-icon">⚙</span><span data-i18n="settings">Settings</span></button>
+      <div class="version"><span>v0.31.7</span></div>
+      <div id="update-notice" hidden><span id="update-message" role="status"></span><a id="update-release" class="text-button" target="_blank" rel="noopener noreferrer" data-i18n="updates_open_release">Open release on GitHub</a></div>
+    </div>
+  </aside>
+
+  <main>
+    <header class="topbar"><div class="top-actions"><label class="detail-level"><span data-i18n="detail_level">Detail</span><input id="detail-level" class="detail-slider" type="range" min="1" max="5" step="1" value="3"><span id="detail-name" class="detail-name">Normal</span></label><div id="language-switch" class="segmented" role="group" data-label="language" aria-label="Language" hidden></div><div class="segmented swatches" role="group" data-label="style" aria-label="Style"><button type="button" data-style-value="green" data-label="style_green" data-title="style_green" aria-label="Green" title="Green" aria-pressed="true"><span class="swatch green" aria-hidden="true"></span></button><button type="button" data-style-value="blue" data-label="style_blue" data-title="style_blue" aria-label="Blue" title="Blue" aria-pressed="false"><span class="swatch blue" aria-hidden="true"></span></button><button type="button" data-style-value="mono" data-label="style_mono" data-title="style_mono" aria-label="Black and white" title="Black and white" aria-pressed="false"><span class="swatch mono" aria-hidden="true"></span></button></div><button id="theme-button" type="button" class="button secondary square theme-toggle" data-label="light_mode" data-title="light_mode" aria-label="Light mode" title="Light mode" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg></button><button id="refresh-button" class="button secondary square" data-label="refresh" data-title="refresh" aria-label="Refresh" title="Refresh"><svg class="refresh-icon" viewBox="-5.367 -6.992 32 32" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><g transform="rotate(-50 12 12)"><path d="M15.8 18.4A8.8 8.8 0 1 1 19.5 6.8L21.2 10.4"/><g transform="rotate(8 21.2 10.4)"><polyline points="21.2 2.1 21.2 10.4 12.9 10.4"/></g></g></svg></button></div></header>
+    <div id="settings-notice" class="notice settings-notice" role="alert" hidden><span id="settings-notice-text"></span><button type="button" id="settings-notice-close" class="icon-button" data-label="close" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button></div>
+    <section id="update-choice" class="notice update-notice" aria-labelledby="update-choice-title" hidden>
+      <div><strong id="update-choice-title" data-i18n="program_updates">Program updates</strong><p data-i18n="program_updates_hint">When enabled, WHFM checks GitHub for new versions at startup and periodically while it is running. You choose when to open a release and download it.</p></div>
+      <div class="settings-buttons"><button type="button" id="updates-offline" class="button secondary small" data-i18n="updates_offline">Don’t check for updates</button><button type="button" id="updates-enable" class="button primary small" data-i18n="updates_enable">Enable update checks</button></div>
+    </section>
+    <section id="packs-view" hidden aria-labelledby="packs-title">
+      <div class="page-heading pack-heading">
+        <h1 id="packs-title"></h1>
+        <div class="settings-buttons" id="pack-actions">
+          <button type="button" class="button secondary" id="pack-import" data-i18n="import">Import</button>
+          <button type="button" class="button primary" id="pack-create" data-i18n="pack_create">Create pack</button>
+        </div>
+      </div>
+      <section id="gallery-intro" hidden>
+        <p id="gallery-hint"></p>
+        <button type="button" class="button primary" id="gallery-connect" data-i18n="gallery_connect">Load from GitHub</button>
+      </section>
+      <div id="pack-filters" class="search-row" hidden>
+        <label class="search"><span>⌕</span><input id="pack-search" type="search" data-label="search_placeholder" data-placeholder="search_placeholder"></label>
+        <select id="pack-filter" data-label="packs"></select>
+        <select id="pack-game" data-label="game_filter"></select>
+      </div>
+      <p id="pack-status" role="status"></p>
+      <div id="pack-list"></div>
+    </section>
+    <div id="files-view">
+    <section class="page-heading"><button id="folder-back" type="button" class="button secondary small" hidden></button><h1 id="page-title"></h1><button id="stats-toggle" type="button" class="icon-button info-button" data-label="stats_toggle" aria-label="Files in MCC" aria-controls="stats" aria-expanded="false" hidden><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 6.8v5.6M8 3.7v.1"/></svg></button></section>
+    <p id="folder-description" class="folder-description" hidden></p>
+    <section id="stats" class="stats" data-label="stats_toggle" aria-label="Files in MCC" hidden>
+      <div class="stat"><span><span data-i18n="in_mcc">In MCC</span> <span id="stat-game"></span></span><strong id="stat-installed" class="stat-pair"></strong></div>
+    </section>
+    <section class="toolbar">
+      <div class="search-row">
+        <div class="game-bar" hidden><div id="game-filter" class="segmented" role="group" aria-label="Game"></div></div>
+        <label class="search"><span>⌕</span><input id="search" type="search" data-placeholder="search_placeholder" placeholder="Search…"></label>
+      </div>
+      <div class="filters"><select id="mode-filter" aria-label="Base mode filter"><option value="all">All modes</option></select><select id="source-filter" aria-label="Source filter"><option value="all" data-i18n="all_sources">All sources</option><option value="local" data-i18n="local">Private files</option><option value="temporary" data-i18n="temporary">Temporary files</option><option value="reclaimer" data-i18n="reclaimer">Project Reclaimer</option></select><select id="status-filter" aria-label="Status filter"><option value="all">All statuses</option></select><div class="sort-group"><select id="sort" aria-label="Sort"><option value="name">Name</option></select><button id="sort-direction" type="button" class="button secondary"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 13V3M4 7l4-4 4 4"/></svg></button></div><select id="map-filter" aria-label="Map filter"><option value="all">All maps</option></select><select id="creator-filter" aria-label="Creator filter"><option value="all">All creators</option></select><select id="label-filter" aria-label="Label filter"><option value="all">All labels</option></select><select id="rating-filter" data-label="rating_filter" hidden><option value="all">All ratings</option></select>
+        <select id="image-filter" data-label="screenshots" hidden>
+          <option value="all" data-i18n="all_images">With and without images</option>
+          <option value="missing" data-i18n="without_images">Without images</option>
+          <option value="present" data-i18n="with_images">With images</option>
+        </select>
+      </div>
+    </section>
+    <div class="results-line"><span class="results-info"><label class="check" hidden><input type="checkbox" id="label-as-list"><span data-i18n="label_as_list">Use as a list</span></label><span id="results-count"></span></span><div class="results-actions"><span id="transfer-status" class="muted" aria-live="polite"></span><span id="creator-status" class="muted" aria-live="polite"></span><button id="creator-scan" type="button" class="text-button" data-i18n="creator_scan" hidden>Look up missing creator names</button><button id="creator-cancel" type="button" class="text-button" data-i18n="creator_cancel" hidden>Cancel lookup</button><span id="folder-tools" hidden><button id="new-folder" type="button" class="text-button" data-i18n="new_folder">+ New folder</button><button id="edit-folder" type="button" class="text-button" data-i18n="edit_folder">Edit folder</button><button id="delete-folder" type="button" class="text-button" data-i18n="delete_folder">Delete folder</button></span><span id="list-tools" hidden><button id="list-install" type="button" class="text-button" data-i18n="list_install">Install list</button><button id="list-switch" type="button" class="text-button" data-i18n="list_switch">Switch to it</button><button id="label-rename" type="button" class="text-button" data-i18n="label_rename">Rename label</button><button id="label-delete" type="button" class="text-button" data-i18n="label_delete">Delete label</button></span><div id="selection-tools" hidden><button id="delete-archived" type="button" class="text-button danger" hidden></button><button id="select-all" class="text-button" data-i18n="select_all">Select visible</button></div></div></div>
+    <div id="selection-bar" class="selection-bar" role="toolbar" data-label="selection" hidden><span id="selection-count" class="selection-count"></span><select id="move-selected" data-label="move_to_folder" aria-label="Move to folder"></select><button id="export-selected" type="button" class="button secondary small" data-i18n="export_action" hidden>Export</button><button id="label-selected" type="button" class="button secondary small" data-i18n="labels" hidden>Labels</button><button id="group-selected" type="button" class="button secondary small" data-i18n="version_group" hidden>Group as versions</button><div id="batch-install" class="batch-install" hidden><span class="install-group"><button id="install-selected" type="button" class="button primary small">Install selected to</button><select id="batch-target" data-label="install_target" aria-label="Target"></select></span><span id="batch-film-note" class="muted" data-i18n="batch_films_temporary" hidden>Films go to Temporary</span><span id="batch-reclaimer-note" class="muted" data-i18n="batch_reclaimer_note" hidden>Reclaimer entries go to Project Reclaimer</span></div><button id="delete-selected" type="button" class="button danger small" data-i18n="delete_from_library">Delete from library</button><button id="archive-selected" class="button primary small" data-i18n="archive_selected" hidden>Archive selected</button><button id="mcc-delete-selected" type="button" class="button danger" data-i18n="delete_from_mcc" hidden>Delete from MCC</button></div>
+    <div id="warnings" class="notice" hidden></div>
+    <p id="skipped" class="muted skipped-note" hidden><span id="skipped-text"></span><button id="skipped-info" type="button" class="icon-button info-button" data-label="files_info" aria-label="Show files"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 6.8v5.6M8 3.7v.1"/></svg></button></p>
+    <section id="grid" class="grid" aria-live="polite"></section>
+    <section id="empty" class="empty" hidden><div class="empty-art">◇</div><h2 id="empty-title"></h2><p id="empty-description"></p><button id="empty-action" class="button primary"></button> <button type="button" class="button secondary" id="empty-import" data-i18n="import" hidden>Import</button></section>
+    </div>
+  </main>
+
+  <dialog id="detail-dialog" class="detail-dialog"><button type="button" class="icon-button close-dialog" data-label="close" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button><div id="detail-content"></div></dialog>
+  <dialog id="settings-dialog" class="settings-dialog"><button type="button" class="icon-button close-dialog" data-label="close" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button>
+    <form id="settings-form">
+      <div class="dialog-heading"><div><span class="eyebrow">Wuslo's Halo File Manager</span><h2 data-i18n="settings">Settings</h2></div></div>
+      <div class="tabs" role="tablist"><button type="button" role="tab" id="tab-design" data-tab="design" aria-controls="panel-design" data-i18n="tab_design">Design</button><button type="button" role="tab" id="tab-cards" data-tab="cards" aria-controls="panel-cards" data-i18n="tab_cards">Cards</button><button type="button" role="tab" id="tab-mcc" data-tab="mcc" aria-controls="panel-mcc" data-i18n="tab_mcc">MCC &amp; library</button><button type="button" role="tab" id="tab-images" data-tab="images" aria-controls="panel-images" data-i18n="tab_images">Images</button><button type="button" role="tab" id="tab-creators" data-tab="creators" aria-controls="panel-creators" data-i18n="tab_creators">Creators</button>
+        <button type="button" role="tab" id="tab-updates" data-tab="updates" aria-controls="panel-updates" data-i18n="tab_updates">Updates</button>
+      </div>
+      <div class="tab-panels">
+      <section id="panel-design" class="tab-panel" role="tabpanel" aria-labelledby="tab-design">
+        <label class="setting-row"><span data-i18n="language">Language</span><select name="language"></select></label>
+        <fieldset class="checks" id="language-box"><legend data-i18n="languages_in_box">In the box at the top</legend><div id="language-choices"></div></fieldset>
+        <div class="setting-row"><span data-i18n="style">Style</span><div class="segmented swatches" role="group" data-label="style" aria-label="Style"><button type="button" data-style-value="green" data-label="style_green" data-title="style_green" aria-label="Green" title="Green"><span class="swatch green" aria-hidden="true"></span></button><button type="button" data-style-value="blue" data-label="style_blue" data-title="style_blue" aria-label="Blue" title="Blue"><span class="swatch blue" aria-hidden="true"></span></button><button type="button" data-style-value="mono" data-label="style_mono" data-title="style_mono" aria-label="Black and white" title="Black and white"><span class="swatch mono" aria-hidden="true"></span></button></div></div>
+        <div class="setting-row"><span data-i18n="theme">Light or dark</span><button type="button" class="button secondary square theme-toggle" data-label="light_mode" data-title="light_mode" aria-label="Light mode" title="Light mode" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg></button></div>
+        <div class="setting-row"><span data-i18n="detail_level">Details</span><span class="detail-level"><input class="detail-slider" type="range" min="1" max="5" step="1" value="3" data-label="detail_level" aria-label="Details"><span class="detail-name"></span></span></div>
+      </section>
+      <section id="panel-cards" class="tab-panel" role="tabpanel" aria-labelledby="tab-cards" hidden>
+        <div class="tabs card-tabs" role="tablist" data-label="card_fields">
+          <button type="button" role="tab" id="cards-tab-general" data-cards-tab="general" aria-controls="cards-panel-general" data-i18n="tab_general">General</button>
+          <button type="button" role="tab" id="cards-tab-map" data-cards-tab="map" aria-controls="cards-panel-map" data-i18n="map_variants">Map variants</button>
+          <button type="button" role="tab" id="cards-tab-gametype" data-cards-tab="gametype" aria-controls="cards-panel-gametype" data-i18n="game_types">Game types</button>
+          <button type="button" role="tab" id="cards-tab-film" data-cards-tab="film" aria-controls="cards-panel-film" data-i18n="films">Films</button>
+        </div>
+        <div id="card-samples" class="tab-panels">
+        <section id="cards-panel-general" class="tab-panel" role="tabpanel" aria-labelledby="cards-tab-general">
+        <div class="setting-row"><span data-i18n="tile_colors">Card colors</span><div class="segmented" role="group" data-setting="tile_colors" data-label="tile_colors"><button type="button" data-value="varied" data-i18n="tile_colors_varied">Slightly different</button><button type="button" data-value="uniform" data-i18n="tile_colors_uniform">One color</button></div></div>
+        <div class="setting-row"><span data-i18n="detail_image_height">Picture height in the details (px)</span><div class="segmented" role="group" data-setting="detail_image_height" data-label="detail_image_height"><button type="button" data-value="200">200</button><button type="button" data-value="225">225</button><button type="button" data-value="250">250</button><button type="button" data-value="275">275</button><button type="button" data-value="300">300</button><button type="button" data-value="325">325</button><button type="button" data-value="350">350</button></div></div>
+        <fieldset class="checks stacked"><legend data-i18n="badges">Badges on cards</legend><label class="check"><input type="checkbox" name="badge_installed"><span data-i18n="badge_installed">Installed / In MCC</span></label><label class="check"><input type="checkbox" name="badge_archived"><span data-i18n="badge_archived">Archived</span></label><label class="check"><input type="checkbox" name="badge_temporary"><span data-i18n="badge_temporary">Temporary</span></label><label class="check"><input type="checkbox" name="badge_profiles"><span data-i18n="badge_profiles">Profile names</span></label><label class="check"><input type="checkbox" name="badge_folder"><span data-i18n="badge_folder">Folder</span></label><label class="check"><input type="checkbox" name="badge_reclaimer"><span data-i18n="badge_reclaimer">Reclaimer</span></label><label class="check"><input type="checkbox" name="badge_labels"><span data-i18n="labels">Labels</span></label></fieldset>
+        <div class="checks rating-settings"><label class="check" data-title="rating_help"><input type="checkbox" name="show_ratings"><span data-i18n="show_ratings">Show ratings</span></label>
+          <label class="check" hidden data-title="half_help"><input type="checkbox" name="half_stars"><span data-i18n="half_stars">Allow half stars</span></label></div>
+        <fieldset class="checks"><legend data-i18n="time_display">Dates and times</legend><label class="check"><input type="checkbox" name="show_date"><span data-i18n="show_date">Date</span></label><label class="check"><input type="checkbox" name="show_time"><span data-i18n="show_time">Time</span></label><label class="check"><input type="checkbox" name="show_seconds"><span data-i18n="show_seconds">Seconds</span></label><select name="time_basis" data-label="time_basis" aria-label="Time"><option value="then" data-i18n="time_basis_then">Local time then</option><option value="mcc" data-i18n="time_basis_mcc">As in MCC</option><option value="utc">UTC</option></select></fieldset>
+        <div class="setting-row"><span data-i18n="map_names">Map names</span><select name="map_names" data-label="map_names"></select></div>
+        <div class="setting-row"><span data-i18n="name_display">With an own name, show</span><div class="segmented" role="group" data-setting="name_display" data-label="name_display"><button type="button" data-value="own" data-i18n="name_display_own">Only the own name</button><button type="button" data-value="own_original" data-i18n="name_display_own_original">Own name | original</button></div></div>
+        </section>
+        <section id="cards-panel-map" class="tab-panel" role="tabpanel" aria-labelledby="cards-tab-map" hidden><div class="card-sample" data-sample-kind="map"></div>
+          <div class="setting-row"><span data-i18n="version_cards">Cards of a version group</span><div class="segmented" role="group" data-setting="version_cards" data-label="version_cards"><button type="button" data-value="oldest"><span class="capital" data-i18n="sort_oldest">oldest first</span></button><button type="button" data-value="newest"><span class="capital" data-i18n="sort_newest">newest first</span></button></div></div></section>
+        <section id="cards-panel-gametype" class="tab-panel" role="tabpanel" aria-labelledby="cards-tab-gametype" hidden><div class="card-sample" data-sample-kind="gametype"></div></section>
+        <section id="cards-panel-film" class="tab-panel" role="tabpanel" aria-labelledby="cards-tab-film" hidden><div class="card-sample" data-sample-kind="film"></div></section>
+        </div>
+      </section>
+      <section id="panel-mcc" class="tab-panel" role="tabpanel" aria-labelledby="tab-mcc" hidden>
+        <label><span data-i18n="mcc_root">MCC folder</span><input id="mcc-root" name="mcc_root" required spellcheck="false"><small data-i18n="mcc_root_hint">Contains LocalFiles and Temporary.</small></label>
+        <label><span data-i18n="reclaimer_root">Project Reclaimer folder</span><input id="reclaimer-root" name="reclaimer_root" required spellcheck="false"><small data-i18n="reclaimer_root_hint">Contains Maps, Game Modes and Films.</small></label>
+        <label><span data-i18n="profile">Default install target</span><select id="profile" name="profile"></select></label>
+        <label class="check"><input type="checkbox" name="allow_over_limit"><span data-i18n="allow_over_limit">Install beyond MCC's limits (50/50/12)</span></label>
+        <label><span data-i18n="archive_root">Library folder</span><input id="archive-root" name="archive_root" required spellcheck="false"><small data-i18n="archive_root_hint">Switching opens the library there; nothing is moved.</small></label>
+      </section>
+      <section id="panel-images" class="tab-panel" role="tabpanel" aria-labelledby="tab-images" hidden>
+        <label class="check"><input type="checkbox" name="keep_originals"><span data-i18n="keep_originals">Keep screenshot originals (with EXIF and location data)</span></label>
+        <label><span data-i18n="large_size">Large view of screenshots</span><select name="large_size"><option value="1080">1080 px</option><option value="1600">1600 px</option><option value="1920" data-i18n="large_size_recommended">1920 px (recommended)</option><option value="2560">2560 px</option></select></label>
+        <button type="button" id="rebuild-shots" class="button secondary" hidden></button>
+        <div class="settings-buttons"><span id="rebuild-status" role="status"></span><button type="button" id="rebuild-cancel" class="button secondary small" data-i18n="cancel" hidden>Cancel</button></div>
+        <p id="rebuild-missing" class="muted" hidden></p>
+      </section>
+      <section id="panel-updates" class="tab-panel" role="tabpanel" aria-labelledby="tab-updates" hidden>
+        <div id="update-settings" class="settings-block" hidden>
+          <strong data-i18n="program_updates">Program updates</strong>
+          <label class="check"><input type="checkbox" name="check_updates" aria-describedby="update-settings-hint"><span data-i18n="updates_enable">Enable update checks</span></label>
+          <small id="update-settings-hint" data-i18n="program_updates_hint">When enabled, WHFM checks GitHub for new versions at startup and periodically while it is running. You choose when to open a release and download it.</small>
+          <small id="update-status" role="status"></small>
+        </div>
+        <div id="pack-update-settings" class="settings-block" hidden>
+          <strong data-i18n="packs">Packs</strong>
+          <label class="check"><input type="checkbox" name="check_pack_updates" aria-describedby="pack-updates-hint"><span data-i18n="pack_updates">Check for pack updates</span></label>
+          <small id="pack-updates-hint" data-i18n="pack_updates_hint"></small>
+          <small id="pack-update-status" role="status"></small>
+        </div>
+        <p id="updates-unconfigured" class="muted" data-i18n="gallery_unconfigured"></p>
+      </section>
+      <section id="panel-creators" class="tab-panel" role="tabpanel" aria-labelledby="tab-creators" hidden>
+        <div class="settings-block"><span data-i18n="creator_names">Creator names</span><small data-i18n="creator_names_hint">Sends creator Xbox IDs to playerdb.co.</small></div>
+        <label class="check"><input type="checkbox" name="never_lookup"><span data-i18n="never_lookup">Never look up online</span></label>
+        <div class="settings-block"><div class="settings-buttons"><button type="button" id="creator-rescan" class="button secondary" data-i18n="creator_rescan">Look up all creator names again</button><button type="button" id="creator-settings-cancel" class="button secondary" data-i18n="creator_cancel" hidden>Cancel lookup</button></div><small id="creator-settings-status" aria-live="polite"></small></div>
+      </section>
+      </div>
+      <p class="blocked form-error" role="alert" hidden></p>
+      <div id="settings-actions" class="dialog-actions" hidden><button type="button" class="button secondary close-dialog" data-i18n="cancel">Cancel</button><button class="button primary" data-i18n="save_settings">Save settings</button></div>
+    </form>
+  </dialog>
+  <dialog id="batch-result" class="settings-dialog"><div id="batch-content"><h2 data-i18n="batch_result">Installation result</h2><p id="batch-summary"></p><div id="batch-rejected" role="alert" hidden><strong></strong><ul id="batch-failures"></ul></div><div class="dialog-actions"><button type="button" class="button secondary close-dialog" data-i18n="close">Close</button></div></div></dialog>
+  <dialog id="folder-dialog" class="settings-dialog"><button type="button" class="icon-button close-dialog" data-label="close" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button>
+    <form id="folder-form">
+      <div id="folder-scroll">
+        <div class="dialog-heading"><div><h2 id="folder-dialog-title"></h2></div></div>
+        <label><span data-i18n="folder_name">Folder name</span><input name="name" required maxlength="80"></label>
+        <label><span data-i18n="folder_description">Description (optional)</span><input name="description" maxlength="200"></label>
+        <fieldset class="checks folder-colors"><legend data-i18n="folder_color">Color (optional)</legend><label class="color-choice"><input type="radio" name="color" value="" data-label="folder_color_none" aria-label="No color"><span class="color-dot none"></span></label><label class="color-choice"><input type="radio" name="color" value="red" data-label="color_red" aria-label="red"><span class="color-dot" style="--dot:var(--folder-red)"></span></label><label class="color-choice"><input type="radio" name="color" value="orange" data-label="color_orange" aria-label="orange"><span class="color-dot" style="--dot:var(--folder-orange)"></span></label><label class="color-choice"><input type="radio" name="color" value="yellow" data-label="color_yellow" aria-label="yellow"><span class="color-dot" style="--dot:var(--folder-yellow)"></span></label><label class="color-choice"><input type="radio" name="color" value="green" data-label="color_green" aria-label="green"><span class="color-dot" style="--dot:var(--folder-green)"></span></label><label class="color-choice"><input type="radio" name="color" value="teal" data-label="color_teal" aria-label="teal"><span class="color-dot" style="--dot:var(--folder-teal)"></span></label><label class="color-choice"><input type="radio" name="color" value="blue" data-label="color_blue" aria-label="blue"><span class="color-dot" style="--dot:var(--folder-blue)"></span></label><label class="color-choice"><input type="radio" name="color" value="purple" data-label="color_purple" aria-label="purple"><span class="color-dot" style="--dot:var(--folder-purple)"></span></label><label class="color-choice"><input type="radio" name="color" value="pink" data-label="color_pink" aria-label="pink"><span class="color-dot" style="--dot:var(--folder-pink)"></span></label></fieldset>
+        <fieldset id="folder-games" class="checks">
+          <legend data-i18n="folder_games">Games</legend>
+          <label class="check"><input type="checkbox" name="all_games" checked><span data-i18n="folder_all_games">All games</span></label>
+          <div id="folder-game-options"></div>
+        </fieldset>
+        <fieldset id="folder-picture" class="checks" aria-describedby="folder-picture-help" hidden>
+          <legend data-i18n="folder_picture">Folder picture</legend>
+          <div class="cover-choices">
+            <img id="folder-preview" alt="" hidden>
+            <small id="folder-file-name" class="muted" hidden></small>
+            <div class="file-buttons">
+              <input id="folder-upload" type="file" hidden>
+              <button type="button" class="button secondary small" id="folder-choose" data-i18n="folder_choose">Choose image</button>
+              <button type="button" class="button secondary small" id="folder-remove" data-i18n="folder_remove">Remove picture</button>
+            </div>
+          </div>
+          <small id="folder-picture-help" data-i18n="folder_picture_help" hidden>Saving creates an independent copy. The original stays where it is.</small>
+          <details id="folder-picker"><summary data-i18n="folder_pick">Choose a screenshot from this folder</summary>
+            <div id="folder-shots"></div>
+          </details>
+        </fieldset>
+      </div>
+      <footer>
+        <p class="blocked form-error" role="alert" hidden></p>
+        <div class="dialog-actions"><button type="button" class="button secondary close-dialog" data-i18n="cancel">Cancel</button><button class="button primary" data-i18n="save">Save</button></div>
+      </footer>
+    </form>
+  </dialog>
+  <dialog id="share-picture" class="settings-dialog" aria-labelledby="share-caption">
+    <button type="button" class="icon-button close-dialog" data-label="close" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button>
+    <img alt="">
+    <p id="share-caption"></p>
+  </dialog>
+  <dialog id="share-dialog" closedby="none" class="settings-dialog share-dialog" aria-labelledby="share-title">
+    <button type="button" class="icon-button close-dialog" data-label="close" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button>
+    <header>
+      <h2 id="share-title" data-i18n="share_title">Import / Export</h2>
+      <div class="tabs" role="tablist" aria-labelledby="share-title">
+        <button type="button" role="tab" id="import-button" data-share-tab="import" aria-controls="import-panel" data-i18n="import">Import</button>
+        <button type="button" role="tab" id="export-button" data-share-tab="export" aria-controls="export-panel" data-i18n="export_action">Export</button>
+      </div>
+    </header>
+    <section role="tabpanel" id="import-panel" aria-labelledby="import-button">
+      <form id="import-form">
+        <label><span data-i18n="pack_zip">Choose a WHFM ZIP file</span>
+          <input type="file" id="import-file" accept=".zip,application/zip">
+        </label>
+        <div id="import-preview" aria-live="polite"></div>
+        <label class="check pack-confirm" hidden><input type="checkbox" id="pack-confirm"><span></span></label>
+        <p class="blocked form-error" role="alert" hidden></p>
+        <div class="dialog-actions">
+          <button id="import-cancel" type="button" class="button secondary close-dialog" data-i18n="cancel">Cancel</button>
+          <button id="import-close" type="button" class="button primary close-dialog" data-i18n="library" hidden>Library</button>
+          <button id="import-apply" class="button primary" data-i18n="import" hidden>Import</button>
+        </div>
+      </form>
+    </section>
+    <section role="tabpanel" id="export-panel" aria-labelledby="export-button" hidden>
+      <form id="export-form">
+        <div id="export-scroll">
+          <p id="export-hidden" class="import-notice" hidden></p>
+          <div class="pack-editor">
+            <label class="check"><input type="checkbox" id="export-pack"><span data-i18n="pack_save">Save as a pack</span></label>
+            <div id="pack-fields" hidden>
+              <label><span data-i18n="pack_name">Pack name</span><input type="text" id="pack-name" maxlength="80" autocomplete="off"></label>
+              <details id="pack-replacements" hidden><summary data-i18n="pack_replace">Choose updated variants</summary><div></div></details>
+            </div>
+          </div>
+          <p data-i18n="export_scope">Check a box to select all. Click the number to choose individual files.</p>
+          <table id="export-games">
+            <thead><tr><th scope="col" data-i18n="game_filter">Game</th><th scope="col"><label class="check"><input type="checkbox" data-export-kind="map"><span data-i18n="maps">Maps</span></label></th><th scope="col"><label class="check"><input type="checkbox" data-export-kind="gametype"><span data-i18n="game_types">Game types</span></label></th><th scope="col"><label class="check"><input type="checkbox" data-export-kind="film"><span data-i18n="films">Films</span></label></th></tr></thead>
+            <tbody></tbody>
+          </table>
+          <section id="export-picker" aria-labelledby="export-group" hidden>
+            <label><strong id="export-group"></strong><input type="search" id="export-search" data-placeholder="search_placeholder" autocomplete="off"></label>
+            <label class="check"><input type="checkbox" id="export-visible"><span data-i18n="select_all">Select visible</span></label>
+            <div id="export-types"></div>
+            <p id="export-no-results" data-i18n="empty_search_title" hidden>No matches.</p>
+          </section>
+          <details id="export-excluded" hidden><summary></summary><p class="muted" data-i18n="export_types_hint"></p><ul></ul></details>
+          <div id="export-options">
+            <label class="check"><input type="checkbox" name="folders" checked><span data-i18n="export_folders">Folders</span><small></small></label>
+            <label class="check"><input type="checkbox" name="labels" checked><span data-i18n="export_labels">Labels</span><small></small></label>
+            <label class="check"><input type="checkbox" name="groups" checked><span data-i18n="export_groups">Versions</span><small></small></label>
+            <label class="check"><input type="checkbox" name="ratings"><span data-i18n="export_ratings">Ratings</span><small></small></label>
+            <label class="check"><input type="checkbox" name="pictures" checked><span data-i18n="export_pictures">Include pictures</span><small></small></label>
+          </div>
+          <div id="export-preview" aria-live="polite" tabindex="-1"></div>
+          <p class="blocked form-error" role="alert" hidden></p>
+        </div>
+        <footer>
+          <output id="export-size"></output>
+          <div class="dialog-actions">
+            <button type="button" class="button secondary close-dialog" data-i18n="cancel">Cancel</button>
+            <button id="export-create" class="button primary" data-i18n="export_next">Next (preview)</button>
+            <button id="export-confirm" type="button" class="button primary" hidden></button>
+            <button id="export-data" type="button" class="button primary" hidden></button>
+          </div>
+        </footer>
+      </form>
+    </section>
+  </dialog>
+  <dialog id="group-dialog" class="settings-dialog" aria-labelledby="group-title">
+    <button type="button" class="icon-button close-dialog" data-label="close" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button>
+    <form id="group-form">
+      <h2 id="group-title" data-i18n="version_group">Group as versions</h2>
+      <label><span data-i18n="version_target">Version group</span><select id="group-target"></select></label>
+      <label><span data-i18n="version_name">Group name</span><input id="group-name" maxlength="80"></label>
+      <div id="group-warning" hidden>
+        <ul id="group-moves"></ul>
+        <label class="check"><input id="group-confirm" type="checkbox"><span data-i18n="version_confirm">Move to this group and clear affected parent links</span></label>
+      </div>
+      <p class="blocked form-error" role="alert" hidden></p>
+      <div class="dialog-actions"><button type="button" class="button secondary close-dialog" data-i18n="cancel">Cancel</button><button class="button primary" data-i18n="save">Save</button></div>
+    </form>
+  </dialog>
+  <dialog id="version-dialog" closedby="none" class="settings-dialog" aria-labelledby="version-title">
+    <button type="button" class="icon-button close-dialog" data-label="close" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button>
+    <form id="version-form">
+      <div id="version-scroll">
+      <h2 id="version-title" data-i18n="version_manage">Edit versions</h2>
+      <label><span data-i18n="version_name">Group name</span><input id="version-name" required maxlength="80"></label>
+      <div class="version-sort"><span id="version-sorted"></span><button type="button" class="button secondary small" id="version-sort-date" data-i18n="version_sort_date">Sort by date</button></div>
+      <div id="version-rows" role="radiogroup" aria-labelledby="version-title"></div>
+      <label><span data-i18n="version_designation">Version name</span><input id="version-designation" maxlength="80"></label>
+      <label><span data-i18n="based_on">Based on</span><select id="version-parent"></select></label>
+      <div class="file-buttons">
+        <button type="button" class="button secondary small" id="remove-version" data-i18n="version_remove">Remove from group</button>
+        <button type="button" class="button danger small" id="dissolve-versions" data-i18n="version_dissolve">Dissolve group</button>
+      </div>
+      </div>
+      <footer>
+        <p class="blocked form-error" role="alert" hidden></p>
+        <div class="dialog-actions"><button type="button" class="button secondary close-dialog" data-i18n="cancel">Cancel</button><button class="button primary" data-i18n="save">Save</button></div>
+      </footer>
+    </form>
+  </dialog>
+  <dialog id="label-dialog" class="settings-dialog"><button type="button" class="icon-button close-dialog" data-label="close" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button>
+    <form id="label-form">
+      <div class="dialog-heading"><div><h2 id="label-dialog-title"></h2></div></div>
+      <fieldset id="label-choices" class="checks stacked"><legend data-i18n="labels">Labels</legend><div id="label-list"></div></fieldset>
+      <label><span data-i18n="label_new">New label</span><input name="name" maxlength="40"></label>
+      <label class="check" hidden><input type="checkbox" name="as_list"><span data-i18n="label_as_list">Use as a list</span></label>
+      <p class="blocked form-error" role="alert" hidden></p>
+      <div class="dialog-actions"><button type="button" class="button secondary close-dialog" data-i18n="cancel">Cancel</button><button class="button primary" data-i18n="save">Save</button></div>
+    </form>
+  </dialog>
+  <dialog id="list-dialog" class="settings-dialog"><button type="button" class="icon-button close-dialog" data-label="close" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button>
+    <form id="list-form">
+      <div class="dialog-heading"><div><h2 id="list-dialog-title"></h2></div></div>
+      <label><span data-i18n="list_profile">Into profile</span><select name="list_profile"></select></label>
+      <label id="list-from-row"><span data-i18n="list_from">Current list</span><select name="list_from"></select></label>
+      <div id="list-preview" aria-live="polite"></div>
+      <div class="dialog-actions"><button type="button" class="button secondary close-dialog" data-i18n="close">Close</button><button id="list-go" class="button primary"></button></div>
+    </form>
+  </dialog>
+  <dialog id="delete-dialog" class="settings-dialog"><button type="button" class="icon-button close-dialog" data-label="close" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button>
+    <form id="delete-form">
+      <div class="dialog-heading"><div><h2 data-i18n="delete_from_mcc">Delete from MCC</h2></div></div>
+      <fieldset class="checks places"><legend data-i18n="places">Places</legend><div id="delete-places"></div></fieldset>
+      <p id="delete-note" class="muted"></p>
+      <div class="dialog-actions"><button type="button" class="button secondary close-dialog" data-i18n="cancel">Cancel</button><button class="button danger" data-i18n="move_to_trash">Move to the recycle bin</button></div>
+    </form>
+  </dialog>
+  <dialog id="files-dialog" class="settings-dialog files-dialog"><button type="button" class="icon-button close-dialog" data-label="close" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button><div id="files-content"></div></dialog>
+  <dialog id="lightbox" class="lightbox"><button class="icon-button close-dialog" data-label="close" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button><button id="lightbox-prev" type="button" class="icon-button lightbox-nav prev" data-label="previous_image" aria-label="Previous screenshot"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M10 3.5L5.5 8l4.5 4.5"/></svg></button><img id="lightbox-image" alt=""><button id="lightbox-next" type="button" class="icon-button lightbox-nav next" data-label="next_image" aria-label="Next screenshot"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 3.5L10.5 8 6 12.5"/></svg></button><p><span id="lightbox-counter" role="status"></span> · <span id="lightbox-caption"></span></p><p id="lightbox-error" class="lightbox-error" role="alert" hidden></p></dialog>
+  <dialog id="ask-dialog" class="settings-dialog ask-dialog"><form id="ask-form"><h2 id="ask-title" hidden></h2><p id="ask-text"></p><input id="ask-input" type="text" maxlength="80" hidden><div class="dialog-actions"><button type="button" id="ask-cancel" class="button secondary" data-i18n="cancel">Cancel</button><button id="ask-ok" class="button primary">OK</button></div></form></dialog>
+  <div id="field-menu" class="field-menu" role="menu" popover="manual" hidden></div>
+  <div id="toast" role="status" popover="manual" hidden></div>
+</body>
+</html>

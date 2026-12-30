@@ -1,0 +1,142 @@
+"""Check the official WHFM program releases when the user has opted in."""
+
+from contextvars import ContextVar
+import json
+from http.client import HTTPException
+import re
+import threading
+import time
+from urllib.error import HTTPError
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+from . import __version__
+
+
+# Set to None in a build without program update checks. The gallery has its own source.
+RELEASE_REPOSITORY = "WUSLOMAT/WHFM"
+CHECK_INTERVAL = 24 * 60 * 60
+RETRY_INTERVAL = 60 * 60
+MAX_RESPONSE = 512 * 1024
+VERSION_TAG = re.compile(r"v?(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})")
+
+# A worker may lose consent between preparing the request and a connection or redirect.
+request_allowed = ContextVar("request_allowed", default=lambda: None)
+
+
+class NoRedirects(HTTPRedirectHandler):
+    def https_request(self, req):
+        request_allowed.get()()
+        return req
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def version_parts(tag):
+    match = VERSION_TAG.fullmatch(tag) if isinstance(tag, str) else None
+    return tuple(map(int, match.groups())) if match else None
+
+
+def latest_release(repository):
+    request = Request(f"https://api.github.com/repos/{repository}/releases/latest", headers={
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "WHFM",
+        "X-GitHub-Api-Version": "2026-03-10",
+    })
+    try:
+        opener = build_opener(NoRedirects)
+        request_allowed.get()()
+        with opener.open(request, timeout=8) as response:
+            data = response.read(MAX_RESPONSE + 1)
+    except HTTPError as error:
+        error.close()
+        raise
+    release = json.loads(data) if len(data) <= MAX_RESPONSE else None
+    if not isinstance(release, dict) or release.get("draft") is not False or release.get("prerelease") is not False:
+        raise ValueError("Invalid stable release response")
+    tag = release.get("tag_name")
+    version = version_parts(tag)
+    if version is None:
+        raise ValueError("Invalid release version")
+    if version <= version_parts(__version__):
+        return None
+    return {"version": tag.removeprefix("v"), "url": f"https://github.com/{repository}/releases/tag/{tag}"}
+
+
+class UpdateCheck:
+    def __init__(self, repository, preference, fetch=None):
+        self.repository = repository
+        self.fetch = fetch or latest_release
+        self.lock = threading.Lock()
+        self.preference = preference
+        self.generation = 0
+        self.disabling = False
+        self.running = False
+        self.next_check = 0
+        self.status = "waiting"
+        self.release = None
+
+    def configure(self, preference):
+        with self.lock:
+            if self.disabling and preference is True and self.preference is True and self.status == "waiting":
+                self.status = "unavailable"
+            self.disabling = False
+            if preference != self.preference:
+                self.preference = preference
+                self.generation += 1
+                self.next_check = 0
+                self.status = "waiting"
+                self.release = None
+
+    def pause_for_disable(self):
+        """Stop the worker before saving, keeping the confirmed preference and its schedule until the write succeeds."""
+        with self.lock:
+            self.disabling = True
+            self.generation += 1
+            if self.preference is True and self.next_check <= time.monotonic():
+                self.next_check = time.monotonic() + RETRY_INTERVAL
+
+    def snapshot(self):
+        with self.lock:
+            status = self.status if self.preference is True else "offline"
+            return {"configured": self.repository is not None, "preference": self.preference,
+                    "status": status, "release": self.release}
+
+    def start_if_due(self):
+        with self.lock:
+            if not self.repository or self.preference is not True or self.disabling or self.running or time.monotonic() < self.next_check:
+                return
+            worker = threading.Thread(target=self.check, args=(self.generation,), daemon=True, name="whfm-update")
+            self.running = True
+            try:
+                worker.start()
+            except RuntimeError:
+                self.running = False
+                self.next_check = time.monotonic() + RETRY_INTERVAL
+                self.status = "unavailable"
+
+    def check(self, generation):
+        def verify_consent():
+            with self.lock:
+                if generation != self.generation or self.preference is not True:
+                    raise OSError("Update check cancelled")
+
+        context = request_allowed.set(verify_consent)
+        try:
+            with self.lock:
+                if generation != self.generation:
+                    return
+            try:
+                release = self.fetch(self.repository)
+                status = "available" if release else "current"
+                interval = CHECK_INTERVAL
+            except (OSError, HTTPException, ValueError, RecursionError):
+                release, status, interval = None, "unavailable", RETRY_INTERVAL
+            with self.lock:
+                if generation == self.generation:
+                    self.release, self.status = release, status
+                    self.next_check = time.monotonic() + interval
+        finally:
+            request_allowed.reset(context)
+            with self.lock:
+                self.running = False

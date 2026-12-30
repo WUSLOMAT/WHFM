@@ -1,0 +1,5 @@
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.ico binary
+# The sidebar symbols stay byte for byte as chosen (two of them end in CRLF).
+web/icons/*.svg -text

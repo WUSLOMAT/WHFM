@@ -1,0 +1,66 @@
+# Test the WHFM browser interface on macOS
+
+**Use synthetic data in local test folders only.** Keep real game folders, libraries and network shares out of this preview. Moving MCC files to the Windows Recycle Bin is unavailable on macOS.
+
+Installing a new copy checks the temporary and final files against the archived bytes. On macOS, WHFM needs a local file system that supports hard links. If another file takes the destination name, the copy fails and the other file stays in place. Wait for transfers to finish before changing any files in the destination folder.
+
+WHFM checks newly archived originals, files from data ZIPs and list copies against their expected content and file identity. An original with more than one hard link is unverified even if the bytes match. Do not edit the library or profile during a transfer. A change after the final check can still affect the result. A list switch that needs the Windows Recycle Bin remains unavailable on macOS. If a copy fails, check the reported paths before trying again. An unexpected file can remain in place even when WHFM reports a failed operation.
+
+**Known list issue.** If another program replaces a new map during final confirmation and WHFM also fails to correct the database, WHFM reports a database error. At the next start it may suggest the list that failed. Check the maps in the profile before switching lists again.
+
+After an interrupted archive operation, WHFM uses its journal to verify temporary files. It reports unresolved archive parts and keeps complete originals without a catalog entry. It can retry one blocked repair while other originals remain available. Back up the library including hidden work folders before attempting manual recovery. After an interrupted installation, a scan reports `.whfm-part` files older than ten minutes in MCC and Reclaimer destination folders when no copy is running. WHFM keeps these files because another application or library may still own them.
+
+## First start from the shared ZIP
+
+Extract the entire WHFM ZIP into a writable local folder. Keep the files together. The Mac preview uses the same program files as the Windows app and runs in your browser. The included Windows runtime works only on Windows.
+
+1. Install [Python for macOS](https://www.python.org/downloads/macos/) 3.12 or newer if you do not already have it. WHFM does not install Python.
+2. Double-click **start.command** in the extracted folder. Terminal opens. You can also run `./start.command` in Terminal from that folder. If the file lost its executable bit, run `chmod +x start.command` first.
+3. Review the setup prompt. Type `y` or `yes` and press Return to create a private `.venv` in the WHFM folder and install the Pillow version from `requirements.txt`. The first installation normally needs an internet connection. Press Return alone to cancel without installing anything.
+
+Once Python and Pillow with ImageCms and WebP are ready, WHFM starts. Further launches reuse the environment without a setup download. If Pillow installation failed, check the connection and open **start.command** again. WHFM asks again before installing. For a broken environment, extract a fresh copy of the ZIP into a new folder. Keep your test library separate.
+
+### Manual setup
+
+You can also prepare the environment yourself. In Terminal, open the extracted folder and use a Python 3.12 or newer installation.
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+```
+
+## Start and stop
+
+Open **start.command** again to restart. WHFM asks the default browser to open `http://127.0.0.1:5180`. Keep Terminal open. If the browser stays closed, copy the address printed by WHFM. For another free port, run `./start.command --port 5181`. A second start with the same port and settings reuses the service.
+
+Save your edits and wait for uploads, copies and downloads to finish. Closing the tab leaves the service running. Press **Control+C** in the original Terminal window to stop it.
+
+## Test folders
+
+The starter prints its test home, `~/Library/Application Support/WHFM Mac Test`. It sets `HOME` to that folder and `LOCALAPPDATA` to its `AppData/Local` subfolder for the launched process. WHFM uses the following folders inside the test home.
+
+- `AppData/Local/WHFM` for settings and the default `Library`
+- `AppData/LocalLow/MCC` for MCC
+- `Documents/My Games/Project Reclaimer` for Project Reclaimer
+
+These defaults persist between runs. Check **Settings → MCC & library** before using any files. Explicitly selected paths and existing settings can point outside the test home. `--state-dir` alone changes the settings location and does not isolate game folders. Relative paths start at the calling directory. Keep the library outside the source tree.
+
+For a fresh test with its own profile, sources and temporary files, run this from the prepared WHFM folder with a free port. It leaves the browser closed and prints the temporary folder to inspect after shutdown.
+
+```sh
+(
+    sandbox=$(mktemp -d /tmp/whfm-mac.XXXXXXXX) || exit 1
+    echo "$sandbox"
+    HOME="$sandbox" TMPDIR="$sandbox" ./start.command --port 5181 --no-browser
+)
+```
+
+## Automated check for developers
+
+Run this from a complete source checkout with the prepared environment. The shared program ZIP omits the `tests` folder.
+
+```sh
+.venv/bin/python -B -m unittest discover -s tests -p test_macos_start.py -v
+```
+
+The tests use temporary folders, a local HTTP service and substitutes for pip downloads and the browser. They check setup consent, retries, reuse and the URL WHFM asks to open. They do not exercise Finder, browser rendering or a real game installation.

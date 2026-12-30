@@ -1,0 +1,225 @@
+English · Deutsch · Español · Français · Italiano · Norsk bokmål · Polski · Português (Brasil) · Русский
+
+WHFM | Getting started
+
+1. Right-click the ZIP you received and choose “Extract All”.
+   Open the extracted folder.
+2. Double-click start.cmd. Leave the window open.
+   If Windows shows a warning, check who sent you the program
+   before running it.
+   You need Python 3.12 or newer for Windows. If it is missing, follow
+   the steps in that window. The first start needs internet access to
+   install Pillow.
+   https://www.python.org/downloads/windows/
+3. WHFM opens in your browser. If it is not in your language, go to
+   Settings → Design → Language.
+4. If you also received WHFM-Daten.zip, keep it zipped.
+   Click “Import / Export”,
+   choose that file and check the preview before confirming.
+
+Only run programs you received from a trusted source.
+
+macOS browser preview · Python 3.12 or later required
+Use synthetic data only. Extract the entire ZIP into a new folder.
+Read docs/macos.md and run start.command. The first setup needs Pillow.
+Keep Terminal open. Press Control+C there to stop WHFM.
+
+------------------------------------------------------------------------
+
+WHFM | Erste Schritte
+
+1. Klicke mit der rechten Maustaste auf die erhaltene ZIP-Datei und wähle
+   „Alle extrahieren“. Öffne den entpackten Ordner.
+2. Doppelklicke auf start.cmd. Lass das Fenster geöffnet.
+   Falls Windows dich warnt, prüfe zuerst, von wem das Programm stammt.
+   Du brauchst Python 3.12 oder neuer für Windows. Fehlt es, folge den
+   Hinweisen im Fenster. Beim ersten Start ist einmalig Internet für
+   Pillow nötig.
+   https://www.python.org/downloads/windows/
+3. WHFM öffnet sich im Browser. Falls die Sprache nicht stimmt, wähle
+   deine unter Settings → Design → Language.
+4. Hast du auch WHFM-Daten.zip bekommen? Lass diese Datei gepackt. Wähle sie
+   unter „Import / Export“ und prüfe die Vorschau vor dem Bestätigen.
+
+Starte Programme nur aus einer vertrauten Quelle.
+
+macOS-Testfassung im Browser · Python ab 3.12 erforderlich
+Nur mit künstlichen Daten testen. Entpacke das ZIP in einen neuen Ordner.
+Lies docs/macos.md und starte start.command. Die Einrichtung braucht Pillow.
+Lass das Terminal offen. Mit Ctrl+C beendest du dort WHFM.
+
+------------------------------------------------------------------------
+
+WHFM | Primeros pasos
+
+1. Haz clic derecho en el ZIP recibido y elige «Extraer todo».
+   Abre la carpeta extraída.
+2. Haz doble clic en start.cmd y deja la ventana abierta.
+   Si Windows muestra un aviso, comprueba quién te envió el programa
+   antes de ejecutarlo.
+   Necesitas Python 3.12 o posterior para Windows. Si no lo tienes, sigue
+   las instrucciones de la ventana. El primer inicio requiere conexión
+   a Internet para instalar Pillow.
+   https://www.python.org/downloads/windows/
+3. WHFM se abre en el navegador. Si no está en tu idioma, elígelo en
+   Settings → Design → Language.
+4. Si también has recibido WHFM-Daten.zip, no lo extraigas. Haz clic en
+   «Importar / Exportar», elige ese archivo
+   y revisa la vista previa antes de confirmar.
+
+Ejecuta solo programas que procedan de una fuente de confianza.
+
+Vista previa en el navegador para macOS · Requiere Python 3.12 o posterior
+Usa solo datos de prueba. Extrae todo el ZIP en una carpeta nueva.
+Lee docs/macos.md y ejecuta start.command. La instalación requiere Pillow.
+Deja abierta la Terminal. Pulsa Control+C allí para cerrar WHFM.
+
+------------------------------------------------------------------------
+
+WHFM | Premiers pas
+
+1. Faites un clic droit sur le fichier ZIP reçu et choisissez
+   « Extraire tout ». Ouvrez le dossier extrait.
+2. Double-cliquez sur start.cmd. Si Windows affiche un avertissement,
+   vérifiez d’abord qui vous a envoyé le programme. Laissez la fenêtre
+   ouverte. Il vous faut Python 3.12 ou plus récent pour Windows. S’il
+   manque, suivez les indications de la fenêtre. Le premier démarrage a
+   besoin d’Internet pour installer Pillow.
+   https://www.python.org/downloads/windows/
+3. WHFM s’ouvre dans le navigateur. S’il n’est pas en français, choisissez
+   la langue dans Settings → Design → Language.
+4. Si vous avez aussi reçu WHFM-Daten.zip, ne le décompressez pas. Cliquez sur
+   « Importer / Exporter », sélectionnez ce fichier
+   et vérifiez l’aperçu avant de confirmer.
+
+Ne lancez que des programmes reçus d’une source de confiance.
+
+Aperçu dans le navigateur sur macOS · Python 3.12 ou ultérieur requis
+Utilisez des données fictives. Extrayez tout le ZIP dans un nouveau dossier.
+Lisez docs/macos.md et lancez start.command. L’installation nécessite Pillow.
+Gardez le Terminal ouvert. Appuyez sur Contrôle+C pour arrêter WHFM.
+
+------------------------------------------------------------------------
+
+WHFM | Per iniziare
+
+1. Fai clic con il tasto destro sullo ZIP ricevuto e scegli «Estrai tutto».
+   Apri la cartella estratta.
+2. Fai doppio clic su start.cmd. Lascia aperta la finestra.
+   Se Windows mostra un avviso, controlla chi ti ha inviato il programma
+   prima di avviarlo.
+   Serve Python 3.12 o successivo per Windows. Se manca, segui le istruzioni
+   nella finestra. Al primo avvio serve Internet per installare Pillow.
+   https://www.python.org/downloads/windows/
+3. WHFM si apre nel browser. Se non è in italiano, scegli la lingua in
+   Settings → Design → Language.
+4. Se hai ricevuto anche WHFM-Daten.zip, lascialo compresso. Fai clic su
+   «Importa / Esporta», scegli il file
+   e controlla l’anteprima prima di confermare.
+
+Avvia solo programmi che hai ricevuto da una fonte affidabile.
+
+Anteprima nel browser su macOS · Richiede Python 3.12 o successivo
+Usa solo dati fittizi. Estrai tutto lo ZIP in una nuova cartella.
+Leggi docs/macos.md e avvia start.command. Per la configurazione serve Pillow.
+Lascia aperto il Terminale. Premi Ctrl+C nel Terminale per chiudere WHFM.
+
+------------------------------------------------------------------------
+
+WHFM | Kom i gang
+
+1. Høyreklikk på ZIP-filen du har fått, og velg «Pakk ut alle».
+   Åpne den utpakkede mappen.
+2. Dobbeltklikk på start.cmd. La vinduet stå åpent.
+   Hvis Windows viser en advarsel, må du først sjekke hvem programmet
+   kommer fra.
+   Du trenger Python 3.12 eller nyere for Windows. Mangler det, følger du
+   trinnene i vinduet. Første gang trenger du internett for å installere
+   Pillow.
+   https://www.python.org/downloads/windows/
+3. WHFM åpnes i nettleseren. Er det ikke på ditt språk, velger du det under
+   Settings → Design → Language.
+4. Hvis du også har fått WHFM-Daten.zip, skal du ikke pakke den ut. Klikk på
+   «Import / eksport», velg filen og sjekk forhåndsvisningen før du bekrefter.
+
+Kjør bare programmer du har fått fra noen du stoler på.
+
+Forhåndsvisning i nettleseren på macOS · Krever Python 3.12 eller nyere
+Bruk bare fiktive data. Pakk ut hele ZIP-filen i en ny mappe.
+Les docs/macos.md og kjør start.command. Oppsettet krever Pillow.
+La Terminal være åpen. Trykk på Ctrl+C der for å stoppe WHFM.
+
+------------------------------------------------------------------------
+
+WHFM | Pierwsze kroki
+
+1. Kliknij otrzymany plik ZIP prawym przyciskiem myszy i wybierz
+   „Wyodrębnij wszystkie”. Otwórz wyodrębniony folder.
+2. Kliknij dwukrotnie start.cmd. Jeśli Windows wyświetli ostrzeżenie,
+   najpierw sprawdź, od kogo masz ten program. Nie zamykaj okna.
+   Potrzebujesz Pythona 3.12 lub nowszego dla Windows. Jeśli go brakuje,
+   postępuj zgodnie ze wskazówkami w oknie. Przy pierwszym uruchomieniu
+   potrzebny jest internet, aby zainstalować Pillow.
+   https://www.python.org/downloads/windows/
+3. WHFM otworzy się w przeglądarce. Jeśli nie jest po polsku, wybierz
+   język w Settings → Design → Language.
+4. Jeśli masz też WHFM-Daten.zip, nie rozpakowuj go.
+   Kliknij „Import / Eksport”,
+   wybierz ten plik i sprawdź podgląd przed potwierdzeniem.
+
+Uruchamiaj tylko programy z zaufanego źródła.
+
+Wersja testowa w przeglądarce na macOS · Wymaga Pythona 3.12 lub nowszego
+Używaj tylko fikcyjnych danych. Rozpakuj cały ZIP do nowego folderu.
+Przeczytaj docs/macos.md i uruchom start.command. Instalacja wymaga Pillow.
+Zostaw Terminal otwarty. Aby zamknąć WHFM, naciśnij w nim Ctrl+C.
+
+------------------------------------------------------------------------
+
+WHFM | Primeiros passos
+
+1. Clique com o botão direito no ZIP recebido e escolha “Extrair tudo”.
+   Abra a pasta extraída.
+2. Clique duas vezes em start.cmd. Deixe a janela aberta.
+   Se o Windows mostrar um aviso, confira primeiro quem enviou o programa.
+   Você precisa do Python 3.12 ou mais recente para Windows. Se faltar,
+   siga os passos na janela. Na primeira execução, você precisa de
+   internet para instalar o Pillow.
+   https://www.python.org/downloads/windows/
+3. O WHFM abre no navegador. Se não estiver no seu idioma, escolha-o em
+   Settings → Design → Language.
+4. Se também recebeu WHFM-Daten.zip, não extraia esse arquivo. Clique em
+   “Importar / Exportar”, escolha o arquivo
+   e confira a prévia antes de confirmar.
+
+Execute só programas que vieram de alguém em quem você confia.
+
+Prévia no navegador para macOS · Requer Python 3.12 ou mais recente
+Use apenas dados fictícios. Extraia todo o ZIP em uma nova pasta.
+Leia docs/macos.md e execute start.command. A configuração requer o Pillow.
+Mantenha o Terminal aberto. Pressione Control+C nele para encerrar o WHFM.
+
+------------------------------------------------------------------------
+
+WHFM | Начало работы
+
+1. Щёлкните правой кнопкой мыши по полученному ZIP и выберите
+   «Извлечь всё». Откройте распакованную папку.
+2. Дважды щёлкните по start.cmd. Оставьте окно открытым.
+   Если Windows покажет предупреждение, проверьте, кто прислал программу,
+   прежде чем запускать её.
+   Нужен Python 3.12 или новее для Windows. Если его нет, следуйте указаниям
+   в окне. При первом запуске нужен интернет, чтобы установить Pillow.
+   https://www.python.org/downloads/windows/
+3. WHFM откроется в браузере. Если язык не тот, выберите свой в разделе
+   Settings → Design → Language.
+4. Если вы также получили WHFM-Daten.zip, не распаковывайте его. Нажмите
+   «Импорт / Экспорт», выберите этот файл и проверьте предпросмотр перед
+   подтверждением.
+
+Запускайте только программы, полученные из надёжного источника.
+
+Тестовая версия в браузере для macOS · Требуется Python 3.12 или новее
+Используйте только вымышленные данные. Распакуйте весь ZIP в новую папку.
+См. docs/macos.md и запустите start.command. Для установки нужен Pillow.
+Оставьте Терминал открытым. Чтобы завершить WHFM, нажмите в нём Ctrl+C.
