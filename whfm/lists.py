@@ -59,9 +59,10 @@ def name_of(entry):
 
 
 def members(library, db, label_id):
-    """The entries of a list that can go into MCC, by name."""
+    """Only MCC maps are installed or removed, even if game types share this label."""
     rows = [dict(row) for row in db.execute("SELECT e.* FROM entry_labels l JOIN entries e ON e.id = l.entry_id WHERE l.label_id = ?", (label_id,))]
-    return sorted((row for row in rows if library.can_be_labeled(db, row)), key=lambda row: (name_of(row).casefold(), row["id"]))
+    maps = (row for row in rows if json.loads(row["metadata"]).get("kind") == "map" and library.can_be_labeled(db, row))
+    return sorted(maps, key=lambda row: (name_of(row).casefold(), row["id"]))
 
 
 def file_stamp(facts):

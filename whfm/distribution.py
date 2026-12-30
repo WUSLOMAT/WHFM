@@ -9,6 +9,7 @@ PROGRAM = (
     "whfm/rebuild.py", "whfm/reclaimer.py", "whfm/rules.py", "whfm/server.py", "whfm/sharing.py", "whfm/texts.py", "whfm/transfer.py",
     "whfm/updates.py", "whfm/packs.py", "whfm/gallery.py", "whfm/versions.py", "whfm/winfront.py", "whfm/wintrash.py", "whfm/resources/halo3_rules.json",
     "whfm/resources/mapnames.json", "whfm/resources/shipped_gametypes.json",
-    "web/index.html", "web/app.js", "web/versions.js", "web/share.js", "web/updates.js", "web/packs.js", "web/styles.css",
+    "whfm/gallery_layout.py", "web/index.html", "web/app.js", "web/versions.js", "web/share.js",
+    "web/updates.js", "web/packs.js", "web/gallery.js", "web/styles.css",
     "web/brand/favicon.svg", "web/brand/favicon-mono.svg", *(f"web/locales/{language}.json" for language in TEXTS),
 )

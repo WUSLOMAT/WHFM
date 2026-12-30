@@ -416,8 +416,14 @@ class Writer:
                     self.preview["items"][n - 1].update(folder=name, color=folder["color"], folder_games=folder["games"])
                 if folder["cover_id"] and self.options["pictures"]:
                     self.jobs.append((item, [f"folder-images/{folder['cover_id']}.webp"], name, True, None))
+        # Formats 1–5 only allow map references in labels. Report omitted names
+        # locally, without adding them to the ZIP or changing the pack version.
+        omitted = []
         for label in state["labels"] if self.options["labels"] else ():
-            members = [ids[e["id"]] for e in included if label["id"] in e["label_ids"]]
+            assigned = [e for e in included if label["id"] in e["label_ids"]]
+            if any(e["metadata"]["kind"] == "gametype" for e in assigned):
+                omitted.append(label["name"])
+            members = [ids[e["id"]] for e in assigned if e["metadata"]["kind"] == "map"]
             if members:
                 item = {"name": label["name"], "entries": members}
                 if not label["as_list"]:
@@ -429,6 +435,8 @@ class Writer:
                     preview["labels"].append(label["name"])
                     if not label["as_list"]:
                         preview["plain_labels"].append(label["name"])
+        if omitted:
+            self.preview["omitted_gametype_labels"] = sorted(omitted, key=str.casefold)
         for group in state["version_groups"] if self.options["groups"] else ():
             chosen = [v for v in group["members"] if v["entry_id"] in ids]
             if chosen:

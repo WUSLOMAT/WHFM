@@ -14,6 +14,7 @@
   <script src="/share.js" defer></script>
   <script src="/versions.js" defer></script>
   <script src="/packs.js" defer></script>
+  <script src="/gallery.js" defer></script>
   <script src="/updates.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
@@ -33,17 +34,18 @@
         <button type="button" class="nav-item nav-area" data-pack-view="gallery" aria-controls="packs-view">
           <span class="nav-icon" aria-hidden="true">▦</span><span data-i18n="online_gallery">Online gallery</span>
         </button>
-        <div class="nav-sub">
-          <button type="button" class="nav-item nav-kind" data-gallery-kind="map" data-i18n="map_variants">Map variants</button>
-          <button type="button" class="nav-item nav-kind" data-gallery-kind="gametype" data-i18n="game_types">Game types</button>
-          <button type="button" class="nav-item nav-kind" data-gallery-kind="film" data-i18n="films">Films</button>
+        <div class="nav-sub" id="gallery-categories" hidden>
+          <button type="button" class="nav-item nav-kind" data-gallery-kind="pack" data-i18n="packs" hidden>Packs</button>
+          <button type="button" class="nav-item nav-kind" data-gallery-kind="map" data-i18n="map_variants" hidden>Map variants</button>
+          <button type="button" class="nav-item nav-kind" data-gallery-kind="gametype" data-i18n="game_types" hidden>Game types</button>
+          <button type="button" class="nav-item nav-kind" data-gallery-kind="film" data-i18n="films" hidden>Films</button>
         </div>
       </div>
     </nav>
     <div class="sidebar-bottom">
       <button id="share-button" class="nav-item" data-title="share_title" data-label="share_title" aria-haspopup="dialog" aria-controls="share-dialog"><span class="nav-icon nav-svg" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 2v14m-4-4 4 4 4-4M15 18V4m-4 4 4-4 4 4"/></svg></span><span data-i18n="share_title">Import / Export</span></button>
       <button id="settings-button" class="nav-item"><span class="nav-icon">⚙</span><span data-i18n="settings">Settings</span></button>
-      <div class="version"><span>v0.31.11</span></div>
+      <div class="version"><span>v0.31.16</span></div>
       <div id="update-notice" hidden>
         <span id="update-message" role="status"></span>
         <a id="update-install" class="button primary small" hidden><span data-i18n="updates_install">Download and install update</span><span id="update-size"></span></a>
@@ -61,12 +63,21 @@
     </section>
     <section id="packs-view" hidden aria-labelledby="packs-title">
       <div class="page-heading pack-heading">
-        <h1 id="packs-title"></h1>
+        <div class="gallery-heading">
+          <button type="button" id="gallery-back" class="button secondary small" hidden></button>
+          <h1 id="packs-title" tabindex="-1"></h1>
+        </div>
+        <label id="gallery-auto" class="check" hidden>
+          <input type="checkbox" name="gallery_on_open" aria-describedby="gallery-auto-note">
+          <span data-i18n="gallery_auto">Load automatically when opened</span>
+        </label>
         <div class="settings-buttons" id="pack-actions">
+          <button type="button" class="button secondary" id="gallery-folder-picture" data-i18n="gallery_folder_picture">Gallery folder picture</button>
           <button type="button" class="button secondary" id="pack-import" data-i18n="import">Import</button>
           <button type="button" class="button primary" id="pack-create" data-i18n="pack_create">Create pack</button>
         </div>
       </div>
+      <p id="gallery-auto-note" class="muted" data-i18n="gallery_auto_note" hidden></p>
       <section id="gallery-intro" hidden>
         <p id="gallery-hint"></p>
         <button type="button" class="button primary" id="gallery-connect" data-i18n="gallery_connect">Load from GitHub</button>
@@ -79,6 +90,10 @@
       </div>
       <div id="pack-results" class="results-line" hidden><span id="pack-result-count" role="status"></span></div>
       <p id="pack-status" role="status"></p>
+      <section id="gallery-home" hidden>
+        <div id="gallery-tiles" class="grid"></div>
+        <h2 id="gallery-recommendations" data-i18n="gallery_featured" hidden>Featured</h2>
+      </section>
       <div id="pack-list"></div>
     </section>
     <div id="files-view">
@@ -123,6 +138,7 @@
         <div class="setting-row"><span data-i18n="style">Style</span><div class="segmented swatches" role="group" data-label="style" aria-label="Style"><button type="button" data-style-value="green" data-label="style_green" data-title="style_green" aria-label="Green" title="Green"><span class="swatch green" aria-hidden="true"></span></button><button type="button" data-style-value="blue" data-label="style_blue" data-title="style_blue" aria-label="Blue" title="Blue"><span class="swatch blue" aria-hidden="true"></span></button><button type="button" data-style-value="mono" data-label="style_mono" data-title="style_mono" aria-label="Black and white" title="Black and white"><span class="swatch mono" aria-hidden="true"></span></button></div></div>
         <div class="setting-row"><span data-i18n="theme">Light or dark</span><button type="button" class="button secondary square theme-toggle" data-label="light_mode" data-title="light_mode" aria-label="Light mode" title="Light mode" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg></button></div>
         <div class="setting-row"><span data-i18n="detail_level">Details</span><span class="detail-level"><input class="detail-slider" type="range" min="1" max="5" step="1" value="3" data-label="detail_level" aria-label="Details"><span class="detail-name"></span></span></div>
+        <div class="setting-row"><label class="check"><input type="checkbox" name="show_reclaimer"><span data-i18n="show_reclaimer">Show Project Reclaimer in the sidebar</span></label></div>
       </section>
       <section id="panel-cards" class="tab-panel" role="tabpanel" aria-labelledby="tab-cards" hidden>
         <div class="tabs card-tabs" role="tablist" data-label="card_fields">
@@ -221,6 +237,27 @@
       </footer>
     </form>
   </dialog>
+  <dialog id="gallery-picture-dialog" class="settings-dialog" aria-labelledby="gallery-picture-heading" closedby="none">
+    <button type="button" class="icon-button close-dialog" data-label="close" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button>
+    <form id="gallery-picture-form">
+      <h2 id="gallery-picture-heading"></h2>
+      <label id="gallery-folder-field"><span data-i18n="gallery_folder_id">Gallery folder ID</span>
+        <input id="gallery-folder-id" autocomplete="off" list="gallery-folder-options" maxlength="80" pattern="[a-zA-Z0-9][a-zA-Z0-9_\-]{0,79}" placeholder="og-maps" required>
+        <datalist id="gallery-folder-options"></datalist>
+      </label>
+      <div class="cover-choices">
+        <img id="gallery-picture-preview" alt="" hidden>
+        <input id="gallery-picture-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp,image/tiff" hidden>
+        <button id="gallery-picture-choose" class="button secondary small" type="button" data-i18n="folder_choose">Choose image</button>
+      </div>
+      <p class="muted" data-i18n="gallery_picture_note"></p>
+      <p class="blocked form-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="button secondary close-dialog" data-i18n="cancel">Cancel</button>
+        <button type="submit" class="button primary" data-i18n="gallery_picture_save" disabled>Save picture ZIP</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="share-picture" class="settings-dialog" aria-labelledby="share-caption">
     <button type="button" class="icon-button close-dialog" data-label="close" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button>
     <img alt="">
@@ -237,6 +274,10 @@
     <button type="button" class="icon-button close-dialog" data-label="close" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button>
     <header>
       <h2 id="share-title" data-i18n="share_title">Import / Export</h2>
+      <div id="gallery-download-heading" hidden>
+        <h2 id="gallery-download-title"></h2>
+        <div id="gallery-download-name" dir="auto"></div>
+      </div>
       <div class="tabs" role="tablist" aria-labelledby="share-title">
         <button type="button" role="tab" id="import-button" data-share-tab="import" aria-controls="import-panel" data-i18n="import">Import</button>
         <button type="button" role="tab" id="export-button" data-share-tab="export" aria-controls="export-panel" data-i18n="export_action">Export</button>
@@ -322,6 +363,10 @@
       <div id="version-scroll">
       <h2 id="version-title" data-i18n="version_manage">Edit versions</h2>
       <label><span data-i18n="version_name">Group name</span><input id="version-name" required maxlength="80"></label>
+      <details id="version-picture" hidden>
+        <summary><span id="version-picture-preview"></span><span><strong id="version-picture-label" data-i18n="version_picture">Group picture</strong><small id="version-picture-caption"></small></span></summary>
+        <div id="version-picture-options" role="radiogroup" aria-labelledby="version-picture-label"></div>
+      </details>
       <div class="version-sort"><span id="version-sorted"></span><button type="button" class="button secondary small" id="version-sort-date" data-i18n="version_sort_date">Sort by date</button></div>
       <div id="version-rows" role="radiogroup" aria-labelledby="version-title"></div>
       <label><span data-i18n="version_designation">Version name</span><input id="version-designation" maxlength="80"></label>
@@ -345,6 +390,21 @@
       <label class="check" hidden><input type="checkbox" name="as_list"><span data-i18n="label_as_list">Use as a list</span></label>
       <p class="blocked form-error" role="alert" hidden></p>
       <div class="dialog-actions"><button type="button" class="button secondary close-dialog" data-i18n="cancel">Cancel</button><button class="button primary" data-i18n="save">Save</button></div>
+    </form>
+  </dialog>
+  <dialog id="label-edit-dialog" class="settings-dialog" aria-labelledby="label-edit-title">
+    <button type="button" class="icon-button close-dialog" data-label="close" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button>
+    <form id="label-edit-form">
+      <div class="dialog-heading"><h2 id="label-edit-title" data-i18n="label_edit">Edit label</h2></div>
+      <label><span data-i18n="label_rename">Rename label</span><input name="name" maxlength="40" required></label>
+      <label class="check"><input type="checkbox" name="as_list"><span data-i18n="label_as_list">Use as a list</span></label>
+      <small class="muted" data-i18n="label_scope"></small>
+      <p class="blocked form-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button id="label-edit-delete" type="button" class="button danger" data-i18n="label_delete">Delete label</button>
+        <button type="button" class="button secondary close-dialog" data-i18n="cancel">Cancel</button>
+        <button class="button primary" data-i18n="save">Save</button>
+      </div>
     </form>
   </dialog>
   <dialog id="list-dialog" class="settings-dialog"><button type="button" class="icon-button close-dialog" data-label="close" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button>

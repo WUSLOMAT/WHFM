@@ -4043,6 +4043,51 @@ class BrowserTest(unittest.TestCase):
         page.keyboard.press("Tab")
         self.assertEqual(framed(), [])
 
+    def test_version_picture_uses_the_timeline_and_can_be_pinned_or_reset(self):
+        page = self.page
+        ids = self.seed_versions(("First", 1, "v1", None), ("Latest", 2, "v2", None), ("Empty", 3, "v3", None))
+        for i, name in enumerate(("First", "First", "Latest")):
+            self.library.add_screenshot(ids[name], f"{i}.png", fixtures.picture((600 + i, 360)))
+        pictures = {entry["id"]: [s["id"] for s in entry["screenshots"]] for entry in self.library.state()["entries"]}
+        first, other = pictures[ids["First"]]
+        latest, = pictures[ids["Latest"]]
+        self.open_versions()
+        def shown(shot):
+            self.assertIn(f"/api/image/{shot}?", page.get_attribute(".version-toggle img", "src"))
+        def select(shot):
+            page.click(".manage-versions")
+            page.click("#version-picture summary")
+            page.check(f'#version-picture-options input[value="{shot}"]')
+        def save():
+            page.click("#version-form .primary")
+            page.wait_for_selector("#version-dialog", state="hidden")
+        shown(latest)
+        page.fill("#search", "First")
+        self.assertEqual(page.locator(".version-member").count(), 1)
+        shown(latest)
+        page.fill("#search", "")
+        select(other)
+        self.assertIsNone(self.library.state()["version_groups"][0]["cover_id"])
+        self.open_versions()  # a picture-only draft survives a reload
+        page.click(".manage-versions")
+        self.assertIn(other, page.get_attribute("#version-picture-preview img", "src"))
+        save()
+        self.open_versions()
+        shown(other)
+        self.assertEqual(self.library.state()["version_groups"][0]["cover_id"], other)
+        self.assertEqual(page.evaluate("id => versionIndex.get(id).item.entry.screenshots[0].id", ids["First"]), first)
+        page.set_viewport_size({"width": 320, "height": 640})
+        select("")
+        self.assertTrue(page.eval_on_selector("#version-scroll", "el => el.scrollWidth <= el.clientWidth"))
+        save()
+        shown(latest)
+        select(other)
+        save()
+        self.library.remove_screenshot(ids["First"], other)
+        self.open_versions()
+        shown(latest)
+        self.assertIsNone(self.library.state()["version_groups"][0]["cover_id"])
+
     def test_the_picture_of_an_open_group_fills_its_header(self):
         page = self.page
         ids = self.seed_versions(*self.SKETCH)
@@ -5848,6 +5893,36 @@ class BrowserTest(unittest.TestCase):
         page.wait_for_selector("#list-install", state="hidden")
         self.assertTrue(self.card("Alpha").is_visible())
 
+    def test_folder_tiles_require_one_entry_matching_all_active_filters(self):
+        page, lib = self.page, self.library
+        ids = {e["metadata"]["name"]: e["id"] for e in lib.state()["entries"]}
+        mixed = lib.create_folder("map", "Mixed")["folder_id"]
+        lib.create_folder("map", "Empty")
+        lib.move_to_folder([ids["Alpha"], ids["Beta"]], mixed)
+        lib.add_screenshot(ids["Alpha"], "only.png", fixtures.PNG)
+        page.reload()
+        page.click('[data-view="library"][data-kind="map"]')
+        folders = page.locator(".folder-open h3")
+        self.assertEqual(folders.all_inner_texts(), ["Empty", "Mixed"])
+        page.select_option("#creator-filter", label="Beta")  # only present inside the folder
+        self.assertEqual(folders.all_inner_texts(), ["Mixed"])
+        self.assertIn("1 entry", page.inner_text(".folder-card"))
+        self.assertEqual(page.locator(".folder-card img").count(), 0)
+        self.assertEqual(page.locator("#grid .card-open").count(), 0)
+        page.select_option("#map-filter", label="Construct")  # Alpha has the map, Beta has the creator
+        self.assertEqual(folders.count(), 0)
+        self.assertTrue(page.is_visible("#empty"))
+        page.select_option("#creator-filter", label="Alpha")
+        self.assertEqual(folders.all_inner_texts(), ["Mixed"])
+        self.assertEqual(page.locator(".folder-card img").count(), 1)
+        page.click(".folder-open")
+        self.assertEqual(page.locator("#grid .card-open h3").all_inner_texts(), ["Alpha"])
+        page.click("#folder-back")
+        page.select_option("#image-filter", "missing")
+        self.assertEqual(folders.count(), 0)
+        page.click("#empty-action")
+        self.assertEqual(folders.all_inner_texts(), ["Empty", "Mixed"])
+
     def test_a_game_without_entries_shows_no_folders(self):
         page, lib = self.page, self.library
         reach = self.mcc / "LocalFiles/profile-a/HaloReach/GameType"
@@ -6411,6 +6486,37 @@ class BrowserTest(unittest.TestCase):
         with ZipFile(downloaded.value.path()) as archive:
             self.assertEqual(json.loads(archive.read("manifest.json"))["pack"]["id"], project["source_id"])
 
+    def test_gallery_picture_zip_for_owned_pack_and_collection(self):
+        import hashlib
+        from whfm import sharing
+        page = self.page
+        page.set_default_timeout(6500)
+        alpha = next(e["id"] for e in self.library.state()["entries"] if e["metadata"]["name"] == "Alpha")
+        with closing(sharing.prepare(self.library, selection=[alpha], pack={"name": "Friday"})) as package:
+            package.project.commit(self.library, str(self.library.archive))
+        page.reload()
+        page.click("#packs-button")
+        pack, = self.library.state()["packs"]
+        for kind, identifier, selector in (("pack", pack["source_id"], ".pack-picture"),
+                                           ("collection", "weekly", "#gallery-folder-picture")):
+            page.click(selector)
+            self.assertEqual(page.is_visible("#gallery-folder-id"), kind == "collection")
+            if kind == "collection":
+                page.fill("#gallery-folder-id", identifier)
+            self.assertTrue(page.is_disabled("#gallery-picture-form .primary"))
+            page.set_input_files("#gallery-picture-file", {"name":"personal.png", "mimeType":"image/png", "buffer":fixtures.PNG})
+            page.wait_for_selector("#gallery-picture-preview")
+            with page.expect_download() as downloaded:
+                page.click("#gallery-picture-form .primary")
+            with ZipFile(downloaded.value.path()) as archive:
+                self.assertEqual(set(archive.namelist()), {"cover.json", identifier + ".webp"})
+                raw = archive.read(identifier + ".webp")
+                self.assertTrue(sharing.simple_webp(raw))
+                self.assertEqual(json.loads(archive.read("cover.json")), {
+                    "format":1, "id":identifier, "kind":kind, "thumbnail":hashlib.sha256(raw).hexdigest()})
+            self.assertEqual(self.library.state()["packs"], [pack])
+            self.assertTrue(page.is_hidden("#gallery-picture-dialog"))
+
     def test_pack_create_reopen_replace_and_import_as_an_update(self):
         page = self.page
         page.set_default_timeout(6000)
@@ -6838,6 +6944,67 @@ class BrowserTest(unittest.TestCase):
                 page.click(".manage-versions")
                 self.assertTrue(page.locator("#version-form").evaluate("n => n.scrollWidth <= n.clientWidth"))
                 page.locator("#version-form .close-dialog").click()
+
+    def test_manage_shared_labels_without_discarding_assignment_drafts(self):
+        page = self.page
+        ids = [e["id"] for e in self.library.state()["entries"] if e["metadata"]["kind"] == "map"]
+        first, = self.library.label_entries(ids[:1], name="Arena")["labels"]
+        self.library.label_entries(ids, name="Doubles")
+        page.reload()
+        page.wait_for_selector(".card-open")
+        page.click('[data-view="library"][data-kind="map"]')
+        page.click("#select-all")
+        page.click("#label-selected")
+        page.fill("#label-form input[name=name]", "Draft")
+        choice = page.locator(f'#label-list input[value="{first["id"]}"]')
+        self.assertTrue(choice.evaluate("box => box.indeterminate"))
+        choice.check()
+        page.locator("[data-edit-label]").nth(1).click()
+        page.fill("#label-edit-form input[name=name]", "Arena")
+        page.click("#label-edit-form .primary")
+        page.wait_for_selector("#label-edit-form .form-error")
+        page.fill("#label-edit-form input[name=name]", "Practice")
+        page.check("#label-edit-form input[name=as_list]")
+        self.assertEqual(page.evaluate("desktopCloseState()"), "draft")
+        page.click("#label-edit-form .primary")
+        page.wait_for_selector("#label-edit-dialog", state="hidden")
+        self.assertEqual(page.input_value("#label-form input[name=name]"), "Draft")
+        self.assertTrue(choice.is_checked())
+        self.assertTrue(next(l for l in self.library.state()["labels"] if l["name"] == "Practice")["as_list"])
+        page.locator("[data-edit-label]").nth(1).click()
+        page.click("#label-edit-delete")
+        page.click("#ask-cancel")
+        self.assertTrue(page.is_visible("#label-edit-dialog"))
+        page.click("#label-edit-delete")
+        page.click("#ask-ok")
+        page.wait_for_selector("#label-edit-dialog", state="hidden")
+        self.assertTrue(choice.is_checked())
+        self.assertEqual(page.locator("#label-list input").count(), 1)
+        page.click("#label-form .primary")
+        page.wait_for_selector("#label-dialog", state="hidden")
+        self.assertEqual([(l["name"], l["count"]) for l in self.library.state()["labels"]], [("Arena", 2), ("Draft", 2)])
+
+    def test_reclaimer_visibility_persists_without_changing_content(self):
+        page = self.page
+        self.assertTrue(page.is_visible("#reclaimer-nav"))
+        self.assertTrue(page.is_hidden("#reclaimer-nav .nav-sub"))
+        self.seed_reclaimer()
+        page.click('[data-view="reclaimer"][data-kind="map"]')
+        page.click("#settings-button")
+        page.click("#tab-design")
+        page.uncheck("[name=show_reclaimer]")
+        page.evaluate("displaySave")
+        self.assertTrue(page.is_hidden("#reclaimer-nav"))
+        self.assertEqual(page.evaluate("view"), "library")
+        page.reload()
+        page.wait_for_selector(".card-open")
+        self.assertTrue(page.is_hidden("#reclaimer-nav"))
+        page.click("#settings-button")
+        page.click("#tab-design")
+        page.check("[name=show_reclaimer]")
+        page.evaluate("displaySave")
+        self.assertTrue(page.is_visible("#reclaimer-nav .nav-sub"))
+        self.assertEqual(self.counts("reclaimer")["all"], "4")
 
     def test_labels_are_given_to_a_selection_and_in_the_details(self):
         page = self.page
@@ -7692,6 +7859,41 @@ class BrowserTest(unittest.TestCase):
             self.assertIn("Gun Game", line, language)
             self.assertNotIn("12", line, language)
 
+    def test_archive_offers_the_plain_original_after_an_earlier_padded_copy(self):
+        page = self.page
+        folder = self.mcc / "LocalFiles/profile-a/Halo3/Map"
+        data = fixtures.sample("Plain copy", map_id=300)
+        padded = folder / "earlier.mvar"
+        padded.write_bytes(data + bytes(12))
+        sources = self.library.scan()["sources"]
+        row = next(s for s in sources if s["filename"] == padded.name)
+        self.library.archive_sources([row["id"]])
+        clean = folder / "plain.mvar"
+        clean.write_bytes(data)
+        self.library.scan()
+        page.reload()
+        page.click('[data-view="discover"][data-kind="map"]')
+        self.card("Plain copy").locator(".card-check").check()
+        self.assertEqual(page.inner_text("#archive-selected"), "Archive 1")
+        # A concurrent refresh still reports the archive copy that was already present.
+        page.evaluate("""() => {
+            const key = [...selection][0];
+            archiving.set("pending", {key, upgrade:true});
+            settleArchived();
+            archiving.delete("pending");
+        }""")
+        self.assertTrue(self.card("Plain copy").locator(".card-check").is_checked())
+        self.card("Plain copy").locator(".card-open").click()
+        self.assertEqual(page.inner_text("#archive-one"), "Archive copy without trailing data")
+        page.click("#archive-one")
+        page.wait_for_selector("#archive-one", state="hidden")
+        entry = next(e for e in self.library.state()["entries"] if e["metadata"]["name"] == "Plain copy")
+        original, = entry["originals"]
+        self.assertEqual(Path(original["path"]).read_bytes(), data)
+        self.assertEqual((clean.read_bytes(), padded.read_bytes()), (data, data + bytes(12)))
+        page.keyboard.press("Escape")
+        self.assertTrue(page.is_hidden("#archive-selected"))
+
     def test_archive_offers_only_what_the_library_lacks_and_a_missing_original_again(self):
         # (a) A padded copy of the archived Alpha in Temporary: other bytes, but the same variant, so nothing is missing.
         temporary = self.mcc / "Temporary/UserContent/Halo3/Map"
@@ -7744,7 +7946,9 @@ class BrowserTest(unittest.TestCase):
 
     def test_the_reclaimer_area_shows_its_files_and_archives_them_into_the_library(self):
         page = self.page
-        self.assertTrue(page.locator("#reclaimer-nav").is_hidden())  # no Reclaimer folder yet
+        self.assertTrue(page.locator("#reclaimer-nav").is_visible())
+        self.assertEqual(self.counts("reclaimer")["all"], "0")
+        self.assertTrue(page.locator("#reclaimer-nav .nav-sub").is_hidden())
         mcc = self.counts("discover")
         self.seed_reclaimer()
         self.assertTrue(page.locator("#reclaimer-nav").is_visible())

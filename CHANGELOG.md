@@ -2,6 +2,16 @@
 
 ## English
 
+0.31.16 offers to archive an original MCC map or game type without trailing data when only a padded or downloaded copy is available in the library. WHFM verifies the new copy before removing archive files that differ only by extra zero bytes. MCC files and archived download records stay intact.
+
+0.31.15 lets creators prepare separate gallery pictures for their own packs and gallery folders. Publishing the picture is a separate step. A missing folder picture falls back to the usual mosaic.
+
+0.31.14 uses the first screenshot of the newest version with a picture for the group tile. In Edit versions, choose any screenshot in the group or switch back to Automatic. This choice stays in your library. Folder tiles now reflect the active filters, including the combination of creator and base map.
+
+0.31.13 lets you edit shared labels directly from the assignment dialog. MCC maps and game types can share labels. List operations affect maps only. You can hide Project Reclaimer in Design. Gallery downloads identify existing entries before import.
+
+0.31.12 opens the online gallery with available categories and featured collections. You can opt in to loading it when you enter a gallery section. WHFM reuses successful catalogs for up to five minutes. The refresh arrow checks immediately.
+
 0.31.11 uses the library card layout in the gallery. Select a title to read the full details before downloading. The filters preserve keyboard focus and the size and version wrap at larger text sizes. With pack checks enabled, refreshing the gallery also refreshes the comparison for received packs.
 
 0.31.9 can download a verified program ZIP from the Windows desktop window, install it alongside the current version and restart on request. The GitHub link remains available for manual downloads.
@@ -294,6 +304,16 @@ Cards show the variant's date at the bottom right, with time from detail level 3
 0.15.1: Rebuilding screenshots preserves the previous versions if writing fails; images already completed stay completed. Pending uploads remain tied to their original library and are refused if the library changed. Quick display changes save in click order. **Clear filters** resets the remembered filters; **In MCC / Not in MCC** includes every profile and Temporary. The default target's label follows language changes without clearing unsaved settings.
 
 ## Deutsch
+
+0.31.16 bietet das Archivieren einer MCC-Karte oder eines Spieltyps ohne Anhang an, wenn bisher nur eine aufgefüllte oder heruntergeladene Fassung gesichert ist. Nach der Prüfung der neuen Kopie entfernt WHFM Archivkopien, die sich nur durch angehängte Nullbytes unterscheiden. MCC-Dateien und archivierte Fassungen mit Downloadanhang bleiben erhalten.
+
+0.31.15 lässt Ersteller eigene Galeriebilder für ihre Pakete und Galerieordner vorbereiten. Die Veröffentlichung erfolgt separat. Fehlt das Ordnerbild, erscheint das bisherige Mosaik.
+
+0.31.14 zeigt als Gruppenbild den ersten Screenshot der neuesten Version mit Bild. Unter „Versionen bearbeiten“ kannst du jeden Screenshot der Gruppe auswählen oder wieder auf Automatik umstellen. Die Wahl bleibt in deiner Bibliothek. Die Ordnerkacheln berücksichtigen die aktiven Filter, etwa Ersteller und Grundkarte zusammen.
+
+0.31.13 bietet die Labelbearbeitung direkt bei der Zuordnung. MCC-Karten und Spieltypen können ein gemeinsames Label tragen. Listenaktionen betreffen ausschließlich Karten. Unter Design kannst du Project Reclaimer ausblenden. Die Galerie zeigt vor dem Import klar an, ob ein Eintrag bereits vorhanden ist.
+
+0.31.12 zeigt in der Online-Galerie die verfügbaren Kategorien und Empfehlungen. Auf Wunsch lädt WHFM die Galerie beim Öffnen eines Galeriemenüs. Erfolgreich geladene Kataloge bleiben bis zu fünf Minuten im Speicher. Der Aktualisieren-Pfeil prüft sofort.
 
 0.31.11 verwendet in der Galerie das Kartenraster der Bibliothek. Öffne den Titel für vollständige Details vor dem Download. Die Filter behalten den Tastaturfokus. Größe und Version bleiben bei größerer Schrift lesbar. Bei aktiver Paketprüfung aktualisiert das Laden der Galerie auch den Vergleich der empfangenen Pakete.
 

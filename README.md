@@ -1,6 +1,6 @@
 # Wuslo's Halo File Manager (WHFM)
 
-**0.31.11 · Windows x64 · macOS browser preview** · [Deutsch](#schnellstart) · [What's new](CHANGELOG.md)
+**0.31.16 · Windows x64 · macOS browser preview** · [Deutsch](#schnellstart) · [What's new](CHANGELOG.md)
 
 [Download WHFM](https://github.com/WUSLOMAT/WHFM/releases/latest) · Choose the versioned **WHFM ZIP** under Assets. Extract the whole ZIP into a new folder. On Windows, open **WHFM.exe**.
 
@@ -70,7 +70,7 @@ Lade im [GitHub-Release](https://github.com/WUSLOMAT/WHFM/releases/latest) unter
 
 **Mac-Testfassung** · Du brauchst Python ab 3.12. Verwende nur künstliche Testdaten. macOS kann den unsignierten Starter **start.command** nach dem Download blockieren. Kann Apple die Datei nicht prüfen, wähle **Fertig** und lies zuerst die [Mac-Anleitung](docs/macos.md#deutsch). Der Starter fragt vor der Einrichtung von Pillow nach.
 
-Unter **Online-Galerie → Von GitHub laden** kannst du Pakete und einzelne Dateien ansehen. Mit **Herunterladen und prüfen** öffnest du die Vorschau. Erst nach Bestätigung übernimmt WHFM die Auswahl. **Einstellungen → Updates → Nach Paket-Updates suchen** prüft empfangene Pakete auf neue Ausgaben. Für einzeln importierte Karten gibt es keinen Pakethinweis.
+Öffne **Online-Galerie → Von GitHub laden**. Wähle eine verfügbare Kategorie oder öffne eine empfohlene Sammlung. Unter **Kartenvarianten → Halo 3 – OG** findest du die einzelnen Karten. Unter **Pakete** gibt es die ganze Sammlung als ZIP. **Beim Öffnen automatisch laden** ist freiwillig und zunächst ausgeschaltet. Beim Öffnen eines Galeriemenüs kann WHFM einen geladenen Katalog bis zu fünf Minuten wiederverwenden. Der Aktualisieren-Pfeil lädt sofort neu. Mit **Herunterladen und prüfen** öffnest du die Vorschau. Erst nach Bestätigung übernimmt WHFM die Auswahl. **Einstellungen → Updates → Nach Paket-Updates suchen** prüft empfangene Pakete auf neue Ausgaben. Für einzeln importierte Karten gibt es keinen Pakethinweis.
 
 Beim ersten Start kannst du entscheiden, ob WHFM auf GitHub nach Programm-Updates suchen soll. Du kannst diese Wahl unter **Einstellungen → Updates** ändern. Im Windows-Fenster kannst du mit **Update laden und installieren** ein Update in einem neuen Ordner neben der laufenden Version einrichten. Bestätige den Download, speichere offene Änderungen und wähle **Jetzt neu starten** oder **Später**. Die alte Version und ihre Verknüpfungen bleiben erhalten. Im Browser, auf dem Mac oder bei einem bereits separat laufenden Dienst verwendest du **Release auf GitHub öffnen** und entpackst die ZIP selbst.
 
@@ -106,7 +106,7 @@ For a separate library, pass `--state-dir` and a free `--port` to the launcher. 
 
 ## Online gallery
 
-Choose **Online gallery → Load from GitHub** to browse the available packs and individual files. Choose **Download and preview** to inspect a file before importing it. You can enable pack update notices separately under **Settings → Updates**. A pack update requires a matching pack ID and a newer version. Downloading individual maps alone does not subscribe you to updates for the full pack.
+Choose **Online gallery → Load from GitHub** to see available categories and featured items. For individual maps, choose **Map variants → Halo 3 – OG**. For the entire set, choose **Packs**. **Load automatically when opened** is off by default. When you enter a gallery section, WHFM can reuse a successful catalog for up to five minutes. The refresh arrow checks immediately. Choose **Download and preview** to inspect a file before importing it. You can enable pack update notices separately under **Settings → Updates**. A pack update requires a matching pack ID and a newer version. Downloading individual maps alone does not subscribe you to updates for the full pack.
 
 ## Program updates
 

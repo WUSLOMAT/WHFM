@@ -73,7 +73,7 @@ class WindowsDownloadTest(unittest.TestCase):
                 self.assertIn("LICENSE", package.namelist())
                 self.assertIn("whfm/updates.py", package.namelist())
                 self.assertIn("web/updates.js", package.namelist())
-                for module in ("web/packs.js", "whfm/packs.py", "whfm/gallery.py"):
+                for module in ("web/packs.js", "web/gallery.js", "whfm/packs.py", "whfm/gallery.py", "whfm/gallery_layout.py"):
                     self.assertIn(module, package.namelist())
                 self.assertNotIn("WHFM-Daten.zip", package.namelist())
                 self.assertEqual(package.read("runtime/python315._pth").splitlines(), [b"python315.zip", b".", b".."])

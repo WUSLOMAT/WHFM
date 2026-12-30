@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from pathlib import Path
 import uuid
 
 
@@ -16,6 +17,12 @@ TABLES = """
         CHECK (entry_id != parent_id));
     CREATE INDEX IF NOT EXISTS versions_by_group ON map_versions(group_id);
     CREATE INDEX IF NOT EXISTS versions_by_parent ON map_versions(parent_id);
+    -- Keep the original three-column version_groups table for older clients and imports.
+    -- Moving a version removes the membership first, so a later return cannot revive its cover.
+    CREATE TABLE IF NOT EXISTS version_covers (
+        group_id TEXT PRIMARY KEY REFERENCES version_groups(id) ON DELETE CASCADE,
+        entry_id TEXT NOT NULL REFERENCES map_versions(entry_id) ON DELETE CASCADE ON UPDATE CASCADE,
+        shot_id TEXT NOT NULL REFERENCES screenshots(id) ON DELETE CASCADE);
     CREATE TRIGGER IF NOT EXISTS drop_empty_version_group AFTER DELETE ON map_versions
     BEGIN
         DELETE FROM version_groups WHERE id = OLD.group_id
@@ -39,22 +46,40 @@ def stamp(parts):
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:16]
 
 
-def groups(db):
+def covers(db, picture_there, group_id=None):
+    """Only show a screenshot still owned by the selected member with a usable card preview."""
+    query = """SELECT c.group_id, c.entry_id, c.shot_id, s.thumbnail_path FROM version_covers c
+               JOIN map_versions m ON m.entry_id = c.entry_id AND m.group_id = c.group_id
+               JOIN screenshots s ON s.id = c.shot_id AND s.entry_id = c.entry_id"""
+    rows = db.execute(query) if group_id is None else db.execute(query + " WHERE c.group_id = ?", (group_id,))
+    return {row["group_id"]: row for row in rows if picture_there(row["thumbnail_path"])}
+
+
+def groups(db, picture_there=None):
     """Every group with its members. position: the place in the order set by hand, from the oldest to the newest; None in a
     group sorted by date. What joins a group sorted by hand gets the last place, whichever way it comes (a trigger).
     revision: for a member what goes with it, its name, origin and what is based on it, and its group with that one's name,
     because with its last members a group goes, too; for a group all of that and the order by hand. Only the order counts, not
     the numbers of the places."""
+    if picture_there is None:
+        archive = Path(db.execute("PRAGMA database_list").fetchone()["file"]).parent
+        picture_there = lambda relative: (archive / relative).is_file()
+    chosen = covers(db, picture_there)
     result = {row["id"]: {**row, "members": []} for row in db.execute("SELECT * FROM version_groups ORDER BY name COLLATE NOCASE")}
     for row in db.execute("SELECT v.*, o.position FROM map_versions v LEFT JOIN version_order o ON o.entry_id = v.entry_id ORDER BY v.rowid"):
         member = dict(row)
         result[member.pop("group_id")]["members"].append(member)
     for group in result.values():
+        cover = chosen.get(group["id"])
+        group["cover_id"] = cover["shot_id"] if cover else None
         members, children = group["members"], {}
         for member in members:
             children.setdefault(member["parent_id"], []).append(member["entry_id"])
         for member in members:
-            member["revision"] = stamp([group["id"], group["name"], member["designation"], member["parent_id"], sorted(children.get(member["entry_id"], []))])
+            fields = [group["id"], group["name"], member["designation"], member["parent_id"], sorted(children.get(member["entry_id"], []))]
+            if cover and cover["entry_id"] == member["entry_id"]:
+                fields.append(cover["shot_id"])  # Removing this version also loses the fixed cover.
+            member["revision"] = stamp(fields)
         placed = sorted((member for member in members if member["position"] is not None), key=lambda member: member["position"])
         group["revision"] = stamp([sorted([member["entry_id"], member["revision"]] for member in members), [member["entry_id"] for member in placed]])
     return list(result.values())
@@ -159,6 +184,23 @@ def settle(db, group_id, keys):
     db.executemany("UPDATE version_order SET position = ? WHERE entry_id = ?", list(enumerate(order)))
 
 
+def set_cover(library, db, group_id, pair):
+    if not isinstance(pair, list) or len(pair) != 2 or not all(key is None or isinstance(key, str) for key in pair):
+        raise library.error("invalid_request")
+    before, after = pair
+    current = covers(db, lambda path: (library.archive / path).is_file(), group_id).get(group_id)
+    if before != (current["shot_id"] if current else None):
+        raise library.error("version_changed")
+    db.execute("DELETE FROM version_covers WHERE group_id = ?", (group_id,))
+    if after is not None:
+        shot = db.execute("""SELECT s.entry_id, s.thumbnail_path FROM screenshots s
+                             JOIN map_versions v ON v.entry_id = s.entry_id
+                             WHERE s.id = ? AND v.group_id = ?""", (after, group_id)).fetchone()
+        if not shot or not (library.archive / shot["thumbnail_path"]).is_file():
+            raise library.error("version_changed")
+        db.execute("INSERT INTO version_covers VALUES (?, ?, ?)", (group_id, shot["entry_id"], after))
+
+
 def update(library, db, group, values):
     """Compare only edited fields with their values when the dialog opened. Apply the complete draft or none of it."""
     group_id = group["id"]
@@ -168,6 +210,8 @@ def update(library, db, group, values):
         db.execute("UPDATE version_groups SET name = ? WHERE id = ?", (group_name(library, values), group_id))
     if "order" in values:
         sort(library, db, group_id, values["order"])
+    if "cover_id" in values:
+        set_cover(library, db, group_id, values["cover_id"])
     changes = values.get("changes")
     if not isinstance(changes, dict):
         raise library.error("invalid_request")

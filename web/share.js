@@ -346,6 +346,7 @@ async function prepareExport(event) {
     const list = result.items.map(exportDetails).join("");
     const shots = images.map(({file, name}) => `<button type="button"><img loading="lazy" alt="" src="/api/export/image/${result.id}/${file}"><span>${escapeHTML(name)}</span></button>`).join("");
     preview.innerHTML = packSummary(result) + `<p><strong>${escapeHTML(bound(summary))}</strong></p>
+      ${result.omitted_gametype_labels?.length ? `<div class="notice"><strong>${escapeHTML(t("export_local_gametype_labels"))}</strong><ul>${result.omitted_gametype_labels.map(name => `<li>${escapeHTML(name)}</li>`).join("")}</ul></div>` : ""}
       ${rows ? `<div class="blocked"><strong>${escapeHTML(t("export_skipped"))}</strong><ul>${rows}</ul></div>` : ""}
       ${result.format >= 2 ? `<p class="import-notice"><strong>${escapeHTML(t("export_format" + result.format))}</strong></p>` : ""}
       ${films ? `<p class="import-notice"><strong>${escapeHTML(t("export_film_privacy"))}</strong></p>` : ""}
@@ -536,15 +537,28 @@ async function prepareImport(galleryItem) {
     const backups = (result.repair_backups || []).map(path => `<li>${escapeHTML(path)}</li>`).join("");
     const mcc = result.mcc_films.map(name => `<li>${escapeHTML(name)}</li>`).join("");
     const repaired = repairs.map(name => `<li>${escapeHTML(name)}</li>`).join("");
-    const labels = existing_labels.map(({name, count}) => `<li>${escapeHTML(name)} (+${count})</li>`).join("");
+    const labels = existing_labels.filter(row => row.name !== result.gallery_label?.name)
+      .map(({name, count}) => `<li>${escapeHTML(name)} (+${count})</li>`).join("");
     const list = existing => items.filter(item => item.known === existing).map(item =>
       `<li>${escapeHTML(item.name)} · ${escapeHTML(gameLabel(item.game))} · ${escapeHTML(t(item.kind === "map" ? "map_variant" : item.kind === "film" ? "film" : "game_type"))}</li>`).join("");
     const rows = conflicts.map(item => `<li>${escapeHTML(item.name)} · ${escapeHTML(t("import_keep_" + item.field))}${item.path ? " · " + escapeHTML(item.path) : ""}</li>`).join("");
     const kept = (result.kept || []).map(path => `<li>${escapeHTML(path)}</li>`).join("");
     const unchecked = (result.unchecked || []).map(path => `<li>${escapeHTML(path)}</li>`).join("");
     const sizes = t("import_size", {total:packageSize(result.unpacked_size), added:packageSize(result.added_size)});
-    preview.innerHTML = packSummary(result) + importSummary(result) + `
+    const single = galleryItem && galleryItem.kind !== "pack" && items.length === 1;
+    const complete = single && known && !result.changes && !repairs.length && !rows && !kept && !unchecked && !backups;
+    const headline = single ? `<div class="gallery-import-state${known ? " known" : ""}"><strong>${escapeHTML(t(known ? "gallery_known" : "gallery_new"))}</strong>${complete ? `<span>${escapeHTML(t("gallery_unchanged"))}</span>` : ""}</div>` : "";
+    if (single && items[0].name) $("#gallery-download-name").textContent = items[0].name;
+    if (complete) {
+      preview.innerHTML = headline;
+      $("#import-cancel").textContent = t("close");
+      $("#import-cancel").dataset.i18n = "close";
+      setupPackConfirmation(result);
+      return;
+    }
+    preview.innerHTML = headline + packSummary(result) + importSummary(result) + `
       <p>${escapeHTML(sizes)}</p>
+      ${result.gallery_label ? `<div class="import-notice"><strong>${escapeHTML(t("import_keep_label"))}</strong> · ${escapeHTML(result.gallery_label.name)}${result.gallery_label.as_list ? " · " + escapeHTML(t("label_as_list")) : ""}<br>${escapeHTML(t("label_scope"))}</div>` : ""}
       ${result.pack?.history_added ? `<p class="import-notice">${escapeHTML(t("pack_history_added"))} (${result.pack.history_added})</p>` : ""}
       ${mcc ? `<div class="import-notice"><strong>${escapeHTML(t("import_mcc_films"))}</strong><ul>${mcc}</ul></div>` : ""}
       ${repaired ? `<div class="import-notice"><strong>${escapeHTML(t("import_repairs"))}</strong><ul>${repaired}</ul></div>` : ""}
@@ -552,10 +566,10 @@ async function prepareImport(galleryItem) {
       ${kept ? `<div class="import-notice"><strong>${escapeHTML(t("import_retained"))}</strong><ul>${kept}</ul></div>` : ""}
       ${unchecked ? `<div class="import-notice"><strong>${escapeHTML(t("unreadable_files"))}</strong><ul>${unchecked}</ul></div>` : ""}
       ${rows ? `<div class="import-notice"><strong>${escapeHTML(t("import_conflicts"))}</strong><ul>${rows}</ul></div>` : ""}
-      ${result.new ? `<strong>${escapeHTML(t("import_new"))}</strong><ul>${list(false)}</ul>` : ""}
-      ${known ? `<details><summary>${escapeHTML(t("import_known"))} (${known})</summary><ul>${list(true)}</ul></details>` : ""}
+      ${result.new && !single ? `<strong>${escapeHTML(t("import_new"))}</strong><ul>${list(false)}</ul>` : ""}
+      ${known && !single ? `<details><summary>${escapeHTML(t("import_known"))} (${known})</summary><ul>${list(true)}</ul></details>` : ""}
       ${labels ? `<div class="import-notice"><strong>${escapeHTML(t("import_existing_labels"))}</strong><ul>${labels}</ul></div>` : ""}
-      ${names.length ? `<p>${escapeHTML(t("export_names"))} · ${escapeHTML(names.join(" · "))}</p>` : ""}
+      ${names.length && (!single || result.folders || result.labels || result.versions) ? `<p>${escapeHTML(t("export_names"))} · ${escapeHTML([...new Set(names)].join(" · "))}</p>` : ""}
       ${result.changes ? `<p>${escapeHTML(t("import_library"))}</p>` : ""}`;
     setupPackConfirmation(result);
   } catch (error) {
@@ -660,10 +674,22 @@ function showShareTab(name) {
     $("#" + tab.getAttribute("aria-controls")).hidden = !active;
   }
 }
-function openSharing(name, selected) {
+function openSharing(name, selected, galleryItem = null) {
   packTouched = false;
+  const gallery = Boolean(galleryItem);
+  const dialog = $("#share-dialog");
+  dialog.classList.toggle("gallery-download", gallery);
+  dialog.setAttribute("aria-labelledby", gallery ? "gallery-download-title gallery-download-name" : "share-title");
+  $("#share-title").hidden = gallery;
+  $("#gallery-download-heading").hidden = !gallery;
+  $("#gallery-download-title").textContent = gallery ? t("gallery_download_" + galleryItem.kind) : "";
+  $("#gallery-download-name").textContent = galleryItem?.name || "";
+  $("#share-dialog .tabs").hidden = gallery;
+  $("#import-panel").setAttribute("aria-labelledby", gallery ? "gallery-download-title" : "import-button");
   $("#import-form").reset();
-  $("#import-file").closest("label").hidden = false;
+  $("#import-file").closest("label").hidden = gallery;
+  $("#import-cancel").dataset.i18n = "cancel";
+  $("#import-cancel").textContent = t("cancel");
   $("#import-cancel").hidden = false;
   $("#import-close").hidden = true;
   clearImport();
@@ -672,7 +698,7 @@ function openSharing(name, selected) {
   openWindow($("#share-dialog"));
   $("#export-scroll").scrollTop = 0;
   $("#import-panel").scrollTop = 0;
-  $("#" + name + "-button").focus();
+  (gallery ? $("#import-cancel") : $("#" + name + "-button")).focus();
 }
 function bindSharing() {
   $("#export-form").addEventListener("input", event => {

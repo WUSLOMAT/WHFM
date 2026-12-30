@@ -11,8 +11,9 @@ import threading
 import time
 import uuid
 from urllib.parse import parse_qs, urlsplit
+from zipfile import ZipFile, ZipInfo
 
-from . import __version__, gallery, importing, sharing, updates
+from . import __version__, gallery, importing, package, sharing, updates
 from .library import LibraryError
 
 WEB_ROOT = Path(__file__).resolve().parent.parent / "web"
@@ -52,8 +53,9 @@ class Server(ThreadingHTTPServer):
 
     def attach(self, library):
         self.library_lock = library.lock
+        self.archive_generation = 0
         self.updates = updates.UpdateCheck(updates.RELEASE_REPOSITORY, library.config["check_updates"])
-        self.gallery = gallery.Gallery(gallery.GALLERY_REPOSITORY)
+        self.gallery = gallery.Gallery(gallery.GALLERY_REPOSITORY, on_open=library.config["gallery_on_open"])
         self.pack_updates = updates.UpdateCheck(self.gallery.repository, library.config["check_pack_updates"], gallery.fetch_catalog)
         # Screenshots being converted outside the lock; switching the library folder waits for them, so that a screenshot
         # started for one library is stored there (as when the conversion still held the lock).
@@ -277,6 +279,57 @@ class DesktopServer(Server):
             self.close_error = "\n".join(failures)
 
 
+class GalleryCover(sharing.Package):
+    """Local publication files. Recheck the target after conversion and at download."""
+
+    def __init__(self, server, archive, kind, identifier):
+        self.server = server
+        self.kind, self.identifier = kind, identifier
+        with server.library_lock:
+            self.generation = server.archive_generation
+            self.target = self.current_target(server.library, archive)
+        super().__init__()
+        self.filename = f"WHFM-Gallery-{identifier}.zip"
+
+    def current_target(self, library, archive):
+        if archive != str(library.archive) or self.generation != self.server.archive_generation:
+            raise LibraryError("cover_library_changed")
+        with library.db() as db:
+            row = db.execute("""SELECT p.id, p.owned, MAX(v.version) AS version FROM packs p
+                                LEFT JOIN pack_versions v ON p.id = v.pack_id
+                                WHERE p.source_id = ? GROUP BY p.id""", (self.identifier,)).fetchone()
+        if self.kind == "pack":
+            if not row or not row["owned"] or row["version"] is None:
+                raise LibraryError("pack_changed")
+            return row["id"], row["version"]
+        with self.server.gallery.lock:
+            if row or self.identifier in self.server.gallery.items:
+                raise LibraryError("invalid_request")
+        if any(item["id"] == self.identifier for item in self.server.pack_updates.snapshot()["release"] or ()):
+            raise LibraryError("invalid_request")
+
+    def check_pictures(self, library, archive):
+        with library.lock:
+            if self.current_target(library, archive) != self.target:
+                raise LibraryError("pack_changed")
+
+    def prepare(self, data):
+        try:
+            picture = sharing.thumbnail(data)
+            package.picture(picture)
+        except (OSError, ValueError) as error:
+            raise LibraryError("invalid_image") from error
+        if len(picture) > gallery.MAX_THUMBNAIL:
+            raise LibraryError("image_too_large")
+        digest = sharing.digest(picture)
+        manifest = {"format": 1, "kind": self.kind, "id": self.identifier, "thumbnail": digest}
+        with sharing.storage_errors(), ZipFile(self.file, "w") as archive:
+            archive.writestr(ZipInfo(self.identifier + ".webp"), picture)
+            archive.writestr(ZipInfo("cover.json"), json.dumps(manifest).encode())
+        self.preview["data_size"] = self.file.tell()
+        return digest
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
@@ -406,7 +459,8 @@ class Handler(BaseHTTPRequestHandler):
                 def checked(count, total):
                     progress(total + count, 2 * total)
 
-                plan = importing.Import(server.library, archive, raw, checked, check=check)
+                plan = importing.Import(server.library, archive, raw, checked, check=check,
+                                        gallery_label=gallery_item.get("gallery_label") if gallery_item else None)
                 if gallery_item is not None:
                     try:
                         check()
@@ -473,6 +527,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond({})
         with self.server.export_lock:
             result = self.prepare_export(route, body)
+        self.send_export(result)
+
+    def send_export(self, result):
         try:
             self.respond(result)
         except BaseException:
@@ -657,7 +714,7 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/gallery/status":
                 status = self.server.pack_updates.snapshot()
                 items = status.pop("release") or []
-                return self.respond({**status, "items": items})
+                return self.respond({**status, "items": items, "gallery_on_open": self.server.gallery.on_open})
             if url.path.startswith("/api/gallery/image/"):
                 query = parse_qs(url.query)
                 identifier = url.path.rsplit("/", 1)[1]
@@ -713,6 +770,27 @@ class Handler(BaseHTTPRequestHandler):
             pass
         self.respond({"error": error}, status)
 
+    def gallery_cover(self, query, data):
+        values = parse_qs(query, keep_blank_values=True)
+        if set(values) != {"archive", "kind", "id"} or any(len(parts) != 1 for parts in values.values()):
+            raise LibraryError("invalid_request")
+        archive, kind, identifier = values["archive"][0], values["kind"][0], values["id"][0]
+        if kind not in ("collection", "pack") or not gallery.ITEM_ID.fullmatch(identifier):
+            raise LibraryError("invalid_request")
+        cover = GalleryCover(self.server, archive, kind, identifier)
+        try:
+            digest = cover.prepare(data)
+            with self.server.export_lock:
+                self.server.expire_downloads()
+                if len(self.server.downloads) >= 4:
+                    raise LibraryError("export_expired")
+                cover.check_pictures(self.server.library, archive)
+                result = self.link(cover, archive)
+        except BaseException:
+            cover.close()
+            raise
+        self.send_export({**result, "filename": cover.filename, "sha256": digest})
+
     def save_cover(self, values, data=None):
         """Decode outside the library lock. A switch of library or a deleted folder cancels the edit."""
         if not isinstance(values, dict):
@@ -743,8 +821,9 @@ class Handler(BaseHTTPRequestHandler):
         # the browser asking this service first, which it does not answer.
         url = urlsplit(self.path)
         folder_upload = url.path == "/api/folder/upload"
+        gallery_upload = url.path == "/api/gallery/cover"
         importing_data = url.path == "/api/import/preview"
-        upload = folder_upload or url.path == "/api/screenshot/upload" or importing_data
+        upload = folder_upload or gallery_upload or url.path == "/api/screenshot/upload" or importing_data
         if self.headers.get_content_type() != ("application/octet-stream" if upload else "application/json"):
             return self.refuse("invalid_request", 400)
         privacy_hold = None
@@ -767,6 +846,8 @@ class Handler(BaseHTTPRequestHandler):
             data = self.rfile.read(length)
             if len(data) != length:
                 raise LibraryError("invalid_request")
+            if gallery_upload:
+                return self.gallery_cover(url.query, data)
             if folder_upload:
                 # The image goes as bytes and the short edit form as one JSON field in the query.
                 values = json.loads(parse_qs(url.query)["edit"][0])
@@ -836,13 +917,15 @@ class Handler(BaseHTTPRequestHandler):
                 if body.get("archive") != str(self.server.library.archive):
                     raise LibraryError("library_changed")
                 if url.path == "/api/gallery/list":
-                    if body.get("connect") is not True:
+                    automatic = body.get("automatic", False)
+                    connect = body.get("connect", False)
+                    if type(automatic) is not bool or type(connect) is not bool or automatic == connect:
                         raise LibraryError("invalid_request")
                     with self.server.library_lock:
                         if body["archive"] != str(self.server.library.archive):
                             raise LibraryError("library_changed")
                         generation = self.server.gallery.generation
-                    return self.respond(self.server.gallery.visit(generation, pack_updates=self.server.pack_updates))
+                    return self.respond(self.server.gallery.visit(generation, automatic=automatic, pack_updates=self.server.pack_updates))
                 if not isinstance(body.get("session"), str) or not body["session"]:
                     raise LibraryError("invalid_request")
                 updates_list = self.server.pack_updates.snapshot()["release"]
@@ -913,15 +996,20 @@ class Handler(BaseHTTPRequestHandler):
                     for key, checker in checks.items():
                         if body.get(key) is False:
                             checker.pause_for_disable()
+                    if body.get("gallery_on_open") is False:
+                        self.server.gallery.configure(False)
                     try:
                         result = library.save_settings(body)
                     finally:
+                        if "gallery_on_open" in body:
+                            self.server.gallery.configure(library.config["gallery_on_open"])
                         for key, checker in checks.items():
                             if key in body:
                                 checker.configure(library.config[key])
                                 if body[key] is True and library.config[key] is True:
                                     checker.start_if_due()
                     if body["archive"] != str(library.archive):
+                        self.server.archive_generation += 1
                         self.server.gallery.reset()
                         self.server.cancel_imports(body["archive"])
                 elif route == "/api/pack/remove":
@@ -983,6 +1071,8 @@ class Handler(BaseHTTPRequestHandler):
                 elif route == "/api/folder/move":
                     result = library.move_to_folder(body["entry_ids"], body.get("folder_id"))
                 elif route == "/api/label/edit":
+                    if "revision" in body:
+                        library.check_same("labels", {body["label_id"]: body["revision"]}, "edit_changed")
                     if "name" in body:
                         library.check_label(body["label_id"], body["previous"])
                     result = library.edit_label(body["label_id"], body.get("name"), as_list=body.get("as_list"))

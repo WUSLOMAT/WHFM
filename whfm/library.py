@@ -21,7 +21,7 @@ import uuid
 from .creators import CreatorScan
 from . import doubles, lists, rules, texts, versions
 from .films import HEADER_SIZE, parse_film
-from .games import GAMES, film_digest, film_header_size, parse_game_film, parse_game_variant, variant_digest
+from .games import GAMES, HALO2_SIZE, film_digest, film_header_size, parse_game_film, parse_game_variant, variant_digest
 from .hold import hold, release
 from .images import LARGE_SIZES, ImageError, make_folder_cover, make_variants, original_facts, target_size
 from .mapnames import MapNames
@@ -140,7 +140,8 @@ SETTING_RULES = {
     "card_type_labels": card_type_labels_valid,
     "check_updates": lambda value: value is None or is_bool(value),
     "check_pack_updates": is_bool,
-    **{key: is_bool for key in ("show_date", "show_time", "show_seconds", "allow_over_limit", "keep_originals", "never_lookup", "show_ratings", "half_stars")},
+    "gallery_on_open": is_bool,
+    **{key: is_bool for key in ("show_date", "show_time", "show_seconds", "allow_over_limit", "keep_originals", "never_lookup", "show_ratings", "half_stars", "show_reclaimer")},
 }
 LIMITS = {"map": 50, "gametype": 50, "film": 12}
 MCC_SUFFIXES = {".mvar", ".bin", ".mov"}
@@ -266,6 +267,18 @@ def default_reclaimer_root():
     return reclaimer.default_root()
 
 
+def plain_variant(metadata):
+    """Only a recognized MCC variant ending exactly at its own boundary is an upgrade."""
+    if metadata.get("kind") not in KINDS or metadata.get("metadata_status") != "read" or metadata.get("placeholder"):
+        return False
+    boundary = HALO2_SIZE if metadata.get("game") == "Halo2" else metadata.get("container_size")
+    return boundary is not None and metadata["size"] == boundary
+
+
+def plain_source(source):
+    return source["source_kind"] in ("temporary", "local") and plain_variant(source["metadata"])
+
+
 def original_place(relative_path):
     """Where an archived original can go back to: a Reclaimer JSON or film only into Reclaimer's folder, an MCC .mvar,
     .bin or .mov into MCC."""
@@ -366,6 +379,8 @@ class Library:
             "hidden_badges": [], "never_lookup": False,
             "check_updates": None,  # ask before the first GitHub release check
             "check_pack_updates": False,
+            "gallery_on_open": False,
+            "show_reclaimer": True,
             "show_ratings": False, "half_stars": False,
             # The fields chosen for the cards' three places, per type, where they differ from the default card.
             "card_fields": {},
@@ -643,10 +658,9 @@ class Library:
         if values.get("never_lookup") is True:
             self.creator_scan.cancel()
         updated = dict(self.config)
-        if "check_updates" in values:
-            updated["check_updates"] = values["check_updates"]
-        if "check_pack_updates" in values:
-            updated["check_pack_updates"] = values["check_pack_updates"]
+        for key in ("check_updates", "check_pack_updates", "gallery_on_open"):
+            if key in values:
+                updated[key] = values[key]
         for key in ("mcc_root", "archive_root", "reclaimer_root", "profile", "language", "style", "theme", "map_names", "time_basis"):
             if key in values:
                 updated[key] = str(values[key]).strip()
@@ -668,7 +682,7 @@ class Library:
         # Map names as the .map file name or in a language of their own; auto follows the interface language.
         if not SETTING_RULES["map_names"](updated["map_names"]):
             raise LibraryError("invalid_map_names")
-        for key in ("show_date", "show_time", "show_seconds", "allow_over_limit", "keep_originals", "never_lookup", "show_ratings", "half_stars"):
+        for key in ("show_date", "show_time", "show_seconds", "allow_over_limit", "keep_originals", "never_lookup", "show_ratings", "half_stars", "show_reclaimer"):
             if key in values:
                 updated[key] = values[key]
             if type(updated[key]) is not bool:
@@ -1340,6 +1354,7 @@ class Library:
             return digest == item["raw_digest"] if digest is not None else still_the_same(path, item["raw_digest"])
 
         entries = []
+        saved_variants = {}
         with self.db() as db:
             # Every table is read once and sorted by entry; asking per entry took longer and longer with a growing library.
             def by_entry(query):
@@ -1378,6 +1393,8 @@ class Library:
                     there, present = original_status(path, original["relative_path"])
                     original.update(path=str(path), there=there, present=present,
                                     place=original_place(original["relative_path"]))
+                    if present and original["place"] == "mcc" and entry["metadata"].get("kind") in KINDS:
+                        saved_variants.setdefault(entry["digest"], set()).add(original["raw_digest"])
                 entry["places"] = places_of(entry["metadata"], entry["originals"], entry["sources"])
                 entry["folder_id"] = in_folder.get(entry["id"])
                 entry["label_ids"] = [item["label_id"] for item in label_ids.get(entry["id"], [])]
@@ -1389,6 +1406,8 @@ class Library:
                 "LEFT JOIN folder_details d ON d.folder_id = f.id LEFT JOIN folder_covers c ON c.folder_id = f.id ORDER BY f.name COLLATE NOCASE")]
             allowed = folder_games(db)
             filed, given = {}, {}
+            map_ids = {entry["id"] for entry in entries if entry["metadata"].get("kind") == "map"
+                       and any(original["place"] == "mcc" for original in entry["originals"])}
             for entry_id, folder_id in in_folder.items():
                 filed.setdefault(folder_id, []).append(entry_id)
             for entry_id, rows in label_ids.items():
@@ -1402,20 +1421,28 @@ class Library:
                 "SELECT l.id, l.name, COUNT(e.id) AS count FROM labels l LEFT JOIN entry_labels m ON m.label_id = l.id LEFT JOIN entries e ON e.id = m.entry_id "
                 "GROUP BY l.id ORDER BY l.name COLLATE NOCASE")]
             for label in labels:
-                label["revision"] = versions.stamp([label["name"], label["as_list"], sorted(given.get(label["id"], []))])
+                members = given.get(label["id"], [])
+                label["map_count"] = sum(key in map_ids for key in members)
+                label["revision"] = versions.stamp([label["name"], label["as_list"], sorted(members)])
             installed_lists = {row["profile"]: row["label_id"] for row in db.execute(
                 "SELECT profile, label_id FROM installed_lists WHERE mcc_root = ?", (str(Path(self.config["mcc_root"]).expanduser().resolve()),))}
             from . import packs
             pack_list = packs.listing(db, entries)
-            version_groups = versions.groups(db)
+            version_groups = versions.groups(db, picture_there)
             members = {member["entry_id"]: member for group in version_groups for member in group["members"]}
             for entry in entries:
                 entry["revision"] = revision_of(entry, members.get(entry["id"]))
             rebuild = len(self.screenshots_to_rebuild(db)[0])
+        sources = []
+        for source in self.scan_result["sources"]:
+            metadata = source["metadata"]
+            saved = saved_variants.get(metadata["digest"])
+            upgrade = bool(saved and plain_source(source) and metadata["raw_digest"] not in saved)
+            sources.append({**source, "archive_upgrade": upgrade})
         return {"service": self.service, "number": next(self.numbers), "archive": str(self.archive), "settings": {**self.config, "profile": self.profile()}, "chosen_profile": self.config["profile"], "first_start": not self.config_file.exists(), "languages": texts.languages(),
                 "entries": entries, "creator_names": creators, "folders": folders, "folder_kinds": GAMES, "labels": labels, "installed_lists": installed_lists, "screenshots_to_rebuild": rebuild,
                 "version_groups": version_groups, "packs": pack_list, "settings_problem": self.settings_problem, "merge_problem": self.merge_problems.get(self.archive, ""),
-                "creator_scan": self.creator_scan.snapshot(), "transfer": self.transfer.snapshot(), "rebuild": self.rebuild.snapshot(), **self.scan_result}
+                "creator_scan": self.creator_scan.snapshot(), "transfer": self.transfer.snapshot(), "rebuild": self.rebuild.snapshot(), **self.scan_result, "sources": sources}
 
     def check_archive_copy(self, root, path, identity):
         """Check the file across commit and invalidate the displayed status immediately on a mismatch."""
@@ -1451,9 +1478,11 @@ class Library:
             else:
                 self.check_archive_copy(root, path, identity)
 
-    def held_archive_copy(self, db, entry_id, held):
+    def held_archive_copy(self, db, entry_id, held, *, required_raw=None):
         """Return the checked path and identity, including earlier downloads of this same variant."""
         for row in db.execute("SELECT relative_path, raw_digest FROM originals WHERE entry_id = ? ORDER BY rowid", (entry_id,)):
+            if required_raw is not None and row["raw_digest"] != required_raw:
+                continue
             path = self.archive / row["relative_path"]
             try:
                 identity = file_identity(path)
@@ -1481,8 +1510,8 @@ class Library:
         self.record_check(root, target.relative_to(root).as_posix(), True)
 
     def archive_sources(self, source_ids):
-        """Map variants and game types are archived at once; films are copied in the background. What the library holds
-        already (the same variant, downloaded again or with other padding) is only noted as a source, not stored again."""
+        """Store a plain MCC variant when available. Further downloads only add source records.
+        Films are copied in the background."""
         from .importing import Staging, checked_copy, file_errors, refuse_occupied
         for source_id in source_ids:
             if source_id not in self.sources:
@@ -1501,11 +1530,18 @@ class Library:
                 if not still_the_same(path, source["metadata"]["raw_digest"]):
                     self.read_folders()
                     raise LibraryError("source_changed")
-        imported, archived, backups, kept = [], [], [], set()
-        for source_id in source_ids:
+        # Process a selected plain source first for each digest. Keep the receipt in the caller's order.
+        archived = [key for key in source_ids if self.sources[key]["metadata"]["kind"] != "film"]
+        ordered = list(archived)
+        first = {}
+        for index, key in enumerate(archived):
+            source = self.sources[key]
+            start = first.setdefault(source["metadata"]["digest"], index)
+            if start != index and plain_source(source) and not plain_source(self.sources[ordered[start]]):
+                ordered[start], ordered[index] = ordered[index], ordered[start]
+        imported, backups, kept = {}, [], set()
+        for source_id in ordered:
             source = dict(self.sources[source_id])
-            if source["metadata"]["kind"] == "film":
-                continue
             path = Path(source["path"])
             try:
                 with path.open("rb") as stream:
@@ -1533,7 +1569,8 @@ class Library:
                     # Library files: one folder per entry, files/<entry ID>/, because an entry can hold several originals of
                     # the same variant (from before 0.20.0, or when the first one was lost); each original is named after the
                     # SHA-256 of its bytes.
-                    existing = self.held_archive_copy(db, entry_id, held) if row else None
+                    required_raw = metadata["raw_digest"] if plain_source(source) else None
+                    existing = self.held_archive_copy(db, entry_id, held, required_raw=required_raw) if row else None
                     if existing:
                         target, identity = existing
                     else:
@@ -1606,11 +1643,20 @@ class Library:
             if stage:
                 kept.update(stage.unchecked)
             self.confirm_archive_copy(self.archive, target, identity, stage)
-            imported.append(entry_id)
-            archived.append(source_id)
+            if row and plain_source(source):
+                # The plain copy is already committed and verified. Only now may an older padded one go.
+                # Retry on an explicit repeat too, in case the earlier request stopped between the commits.
+                try:
+                    kept.update(doubles.retire_padding(self, entry_id, target, identity, data))
+                except (OSError, sqlite3.Error, RuntimeError) as error:
+                    self.confirm_archive_copy(self.archive, target, identity, stage)
+                    raise LibraryError("file_access", path=str(target.parent)) from error
+                self.confirm_archive_copy(self.archive, target, identity, stage)
+            imported[source_id] = entry_id
         if films:
             self.archive_films(films)
-        report = {"entry_ids": imported, "archived_sources": archived, "repair_backups": backups, "kept": sorted(kept)}
+        report = {"entry_ids": [imported[key] for key in archived], "archived_sources": archived,
+                  "repair_backups": backups, "kept": sorted(kept)}
         try:
             with self.lock:
                 state = self.scan()  # a failed refresh cannot undo a committed archival
@@ -2064,8 +2110,8 @@ class Library:
         return name
 
     def can_be_labeled(self, db, entry):
-        """Labels make lists for MCC: only map variants with an original that can go there."""
-        return json.loads(entry["metadata"]).get("kind") == "map" and any(original_place(row["relative_path"]) == "mcc" for row in db.execute(
+        """MCC map variants and game types may share a label. Only maps participate in list actions."""
+        return json.loads(entry["metadata"]).get("kind") in ("map", "gametype") and any(original_place(row["relative_path"]) == "mcc" for row in db.execute(
             "SELECT relative_path FROM originals WHERE entry_id = ?", (entry["id"],)))
 
     @staticmethod
@@ -2650,21 +2696,29 @@ class Library:
 
     def original_for(self, db, entry_id, place):
         """The archived original of an entry that goes to this place ("mcc" or "reclaimer"; None: any), or None. Of several with
-        the same content the first whole one without MCC's download block (_fsm) is taken, as MCC itself saves a variant."""
+        the same content prefer the whole plain variant, then padding, then a download."""
         rows = [row for row in db.execute("SELECT * FROM originals WHERE entry_id = ? ORDER BY rowid", (entry_id,)).fetchall()
                 if place in (None, original_place(row["relative_path"]))]
         if len(rows) < 2:
             return rows[0] if rows else None
         whole = [row for row in rows if self.verified_original(self.archive, row)]
 
-        def is_a_download(row):
+        metadata = json.loads(self.entry(db, entry_id)["metadata"])
+
+        def rank(row):
             path = self.archive / row["relative_path"]
+            if path.suffix.lower() not in (".mvar", ".bin"):
+                return 0
             try:
-                return path.suffix.lower() in (".mvar", ".bin") and is_download(path.read_bytes())
+                data = path.read_bytes()
+                parsed = parse_game_variant(data, metadata.get("kind", "map"), metadata.get("game", "Halo3"))
+                if plain_variant(parsed):
+                    return 0
+                return 2 if is_download(data) else 1
             except OSError:
                 self.record_check(self.archive, row["relative_path"], False)
-                return 2  # last, after plain originals and downloads
-        return min(whole, key=is_a_download) if whole else rows[0]
+                return 3
+        return min(whole, key=rank) if whole else rows[0]
 
     def film_for(self, db, entry_id, place=None):
         """An archived film for copying back, as (place, original, file name); without a place where it is missing now, MCC

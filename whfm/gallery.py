@@ -1,5 +1,6 @@
 """Public WHFM gallery. Only the configured GitHub release supplies catalog and assets."""
 
+from collections import OrderedDict
 from contextlib import contextmanager, suppress
 import hashlib
 from http.client import HTTPException
@@ -7,6 +8,7 @@ import json
 import re
 import tempfile
 import threading
+from time import monotonic
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 import uuid
@@ -18,7 +20,10 @@ from .library import LibraryError
 # Chosen at publication, independently of the program's latest release.
 GALLERY_REPOSITORY = "WUSLOMAT/WHFM"
 MAX_CATALOG = 2 * 1024 * 1024
+MAX_LABELS = 64 * 1024
 MAX_THUMBNAIL = 256 * 1024
+CACHED_THUMBNAILS = 64  # At most 16 MiB of verified WebP bytes per library.
+CATALOG_SECONDS = 5 * 60
 MAX_ASSET = 2 * 1024 ** 3 - 1
 ITEM_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}")
 DIGEST = re.compile(r"[a-f0-9]{64}")
@@ -88,23 +93,76 @@ def fetch_catalog(repository):
         return parse_catalog(response.read(MAX_CATALOG + 1))
 
 
+def read_labels(repository, items):
+    """Optional labels are separate from the catalog and tied to one published game type ZIP."""
+    games = {item["id"]: item["sha256"] for item in items if item["kind"] == "gametype"}
+    if not games:
+        return {}
+    try:
+        with asset(repository, "gallery-labels.json") as response:
+            data = response.read(MAX_LABELS + 1)
+    except LibraryError as error:
+        if error.code not in ("gallery_unavailable", "gallery_unconfigured"):
+            raise
+        return {}
+    except (OSError, HTTPException):
+        return {}
+    try:
+        package.require(len(data) <= MAX_LABELS)
+        labels = json.loads(data.decode("utf-8"), object_pairs_hook=package.unique)
+        package.fields(labels, "format", "items")
+        package.require(type(labels["format"]) is int and labels["format"] == 1 and isinstance(labels["items"], list))
+        seen, result = set(), {}
+        for record in labels["items"]:
+            package.fields(record, "id", "sha256", "label", "as_list")
+            key, name = record["id"], record["label"]
+            package.require(ITEM_ID.fullmatch(key) and key not in seen and DIGEST.fullmatch(record["sha256"]))
+            seen.add(key)
+            package.text(name, 40)
+            package.require(" ".join(name.split()) == name and type(record["as_list"]) is bool)
+            if games.get(key) == record["sha256"]:
+                result[key] = {"name": name, "as_list": record["as_list"]}
+        return result
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return {}
+
+
 class Gallery:
     """An explicit gallery visit authorizes loading the pictures for that catalog."""
 
-    def __init__(self, repository):
+    def __init__(self, repository, *, on_open=False):
         self.repository = repository
         self.lock = threading.Lock()
+        self.automatic_lock = threading.Lock()
+        self.on_open = on_open
+        self.cached = None
+        self.thumbnails = OrderedDict()
         self.session = None
         self.items = {}
+        self.labels = {}
+        self.collection_images = {}
         self.visits = 0
         self.latest_visit = 0
         self.generation = 0
 
+    def _clear(self):
+        self.generation += 1
+        self.session = None
+        self.items = {}
+        self.labels = {}
+        self.collection_images = {}
+        self.cached = None
+        self.thumbnails.clear()
+
     def reset(self):
         with self.lock:
-            self.generation += 1
-            self.session = None
-            self.items = {}
+            self._clear()
+
+    def configure(self, on_open):
+        with self.lock:
+            if self.on_open and not on_open:
+                self._clear()
+            self.on_open = on_open
 
     @contextmanager
     def active_request(self, generation):
@@ -115,33 +173,69 @@ class Gallery:
         context = updates.request_allowed.set(check)
         try:
             check()
-            yield
+            yield check
             check()
         finally:
             updates.request_allowed.reset(context)
 
-    def visit(self, generation=None, *, pack_updates=None):
-        with self.lock:
-            if generation is None:
-                generation = self.generation
-            self.visits += 1
-            visit = self.visits
-            ticket = pack_updates.begin_manual_check() if pack_updates else None
-        with self.active_request(generation):
-            items = fetch_catalog(self.repository)
-        by_id = {item["id"]: item for item in items}
+    def visit(self, generation=None, *, automatic=False, pack_updates=None):
+        if generation is None:
+            generation = self.generation
+        if not automatic:
+            return self._load(generation, pack_updates)
+        # Multiple tabs opening the menu at once can reuse the first successful result.
+        # Neither an explicit refresh nor a revocation waits for this network request.
+        with self.automatic_lock:
+            with self.lock:
+                if generation != self.generation:
+                    raise LibraryError("library_changed")
+                if not self.on_open:
+                    raise LibraryError("invalid_request")
+                if self.cached is not None and monotonic() < self.valid_until:
+                    status = pack_updates.snapshot() if pack_updates else None
+                    if not status or not status["preference"] or status["release"] == self.cached["items"]:
+                        return self.cached
+            return self._load(generation, pack_updates)
+
+    def _load(self, generation, pack_updates):
+        from .gallery_layout import read_covers, read_layout
+
         with self.lock:
             if generation != self.generation:
                 raise LibraryError("library_changed")
-            if visit < self.latest_visit and self.items != by_id:
-                raise LibraryError("gallery_changed")
+            self.visits += 1
+            visit = self.visits
+            self.cached = None  # A failed refresh must not make the old result look fresh.
+            ticket = pack_updates.begin_manual_check() if pack_updates else None
+        with self.active_request(generation) as check:
+            items = fetch_catalog(self.repository)
+            check()
+            layout = read_layout(self.repository, items)
+            check()
+            images = read_covers(self.repository, layout["collections"])
+            check()
+            labels = read_labels(self.repository, items)
+        by_id = {item["id"]: item for item in items}
+        collections = [{**group, "thumbnail": images[group["id"]]} if group["id"] in images else group
+                       for group in layout["collections"]]
+        with self.lock:
+            if generation != self.generation:
+                raise LibraryError("library_changed")
+            if visit < self.latest_visit:
+                if self.cached is None or self.items != by_id:
+                    raise LibraryError("gallery_changed")
+                return self.cached
             if ticket is not None and not pack_updates.finish_check(ticket, items):
                 raise LibraryError("gallery_changed")
-            self.latest_visit = max(self.latest_visit, visit)
-            if self.session is None or self.items != by_id:
+            self.latest_visit = visit
+            if self.session is None or self.items != by_id or self.labels != labels or self.collection_images != images:
                 self.session = uuid.uuid4().hex
                 self.items = by_id
-            return {"session": self.session, "items": items}
+                self.labels = labels
+                self.collection_images = images
+            self.cached = {"session": self.session, "items": items, "collections": collections, "featured": layout["featured"]}
+            self.valid_until = monotonic() + CATALOG_SECONDS
+            return self.cached
 
     def item(self, identifier, digest, session, updates):
         with self.lock:
@@ -149,6 +243,8 @@ class Gallery:
                 if not session or session != self.session:
                     raise LibraryError("gallery_changed")
                 item = self.items.get(identifier)
+                if item and identifier in self.labels:
+                    item = {**item, "gallery_label": self.labels[identifier]}
             else:
                 item = next((entry for entry in updates or () if entry["id"] == identifier), None)
         if not item or item["sha256"] != digest:
@@ -157,18 +253,38 @@ class Gallery:
 
     def thumbnail(self, identifier, digest, session):
         generation = self.generation
-        item = self.item(identifier, digest, session, None)
-        if not item["thumbnail"]:
-            raise LibraryError("image_missing")
+        with self.lock:
+            if not session or session != self.session:
+                raise LibraryError("gallery_changed")
+            # A collection names only a WebP. Never include it in the downloadable catalog.
+            if identifier in self.collection_images:
+                key = self.collection_images[identifier]
+                if digest != key:
+                    raise LibraryError("gallery_changed")
+            else:
+                item = self.items.get(identifier)
+                if not item or item["sha256"] != digest:
+                    raise LibraryError("gallery_changed")
+                key = item["thumbnail"]
+                if not key:
+                    raise LibraryError("image_missing")
+            if key in self.thumbnails:
+                self.thumbnails.move_to_end(key)
+                return self.thumbnails[key]
         with self.active_request(generation), asset(self.repository, identifier + ".webp") as response:
             data = response.read(MAX_THUMBNAIL + 1)
-        self.item(identifier, digest, session, None)
-        if len(data) > MAX_THUMBNAIL or hashlib.sha256(data).hexdigest() != item["thumbnail"]:
+        if len(data) > MAX_THUMBNAIL or hashlib.sha256(data).hexdigest() != key:
             raise LibraryError("gallery_changed")
         try:
             package.picture(data)
         except (OSError, ValueError) as error:
             raise LibraryError("image_missing") from error
+        with self.lock:
+            if session != self.session:
+                raise LibraryError("gallery_changed")
+            self.thumbnails[key] = data
+            if len(self.thumbnails) > CACHED_THUMBNAILS:
+                self.thumbnails.popitem(last=False)
         return data
 
     def download(self, item, check):

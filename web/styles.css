@@ -360,7 +360,7 @@ a {
   font-size:30px;
   letter-spacing:1px;
   font-weight:750;
-  margin:0 0 52px 5px
+  margin:0 0 28px 5px
 }
 /* The mark is 08-doc-ring-umlauf from web/brand, inline so that it follows the style colors. */
 .brand-mark {
@@ -647,8 +647,64 @@ a {
   gap:8px;
   margin:14px 0 0
 }
-#label-form,#list-form {
+#label-form,#label-edit-form,#list-form {
   padding:30px
+}
+#label-form,#label-edit-form {
+  max-height:calc(92vh - 2px);
+  overflow-y:auto;
+  overscroll-behavior:contain
+}
+#label-choices {
+  min-width:0
+}
+#label-list {
+  display:grid;
+  gap:4px;
+  max-height:36vh;
+  overflow:auto;
+  padding:4px
+}
+.label-choice {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  align-items:center;
+  gap:10px;
+  padding:5px 0;
+  border-bottom:1px solid var(--line)
+}
+.label-choice:last-child {
+  border-bottom:0
+}
+.label-choice .check {
+  min-width:0
+}
+.label-choice .icon-button {
+  flex:none
+}
+#label-edit-form small {
+  display:block;
+  margin:10px 0 20px;
+  line-height:1.55
+}
+#label-edit-delete {
+  margin-right:auto
+}
+#label-edit-form .dialog-actions {
+  flex-wrap:wrap
+}
+#label-edit-form .button {
+  max-width:100%;
+  white-space:normal;
+  overflow-wrap:anywhere
+}
+@media(max-width:500px) {
+  #label-edit-form,#label-form {
+    padding:24px 18px
+  }
+  #label-edit-delete {
+    width:100%
+  }
 }
 #list-preview {
   margin-top:20px;
@@ -1879,6 +1935,64 @@ button.version-point {
   padding:0 4px;
   font-size:15px
 }
+#version-picture {
+  border:1px solid var(--line-strong);
+  border-radius:10px;
+  background:var(--field)
+}
+#version-picture summary {
+  display:grid;
+  grid-template-columns:clamp(64px,18vw,108px) minmax(0,1fr) auto;
+  align-items:center;
+  padding:10px 12px;
+  gap:12px;
+  list-style:none;
+  cursor:pointer;
+  border-radius:9px;
+  overflow-wrap:anywhere
+}
+#version-picture summary::-webkit-details-marker {display:none}
+#version-picture summary:hover {background:var(--hover)}
+#version-picture summary::after {
+  content:"";
+  width:9px;
+  height:9px;
+  border:solid currentColor;
+  border-width:0 2px 2px 0;
+  transform:rotate(45deg);
+  margin:0 4px 4px
+}
+#version-picture[open] summary::after {transform:rotate(225deg);margin:4px 4px 0}
+#version-picture small {display:block;color:var(--muted);font-size:14px;margin-top:3px}
+#version-picture img {display:block;width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:6px}
+#version-picture-options {
+  display:grid;
+  grid-template-columns:repeat(auto-fill,minmax(min(126px,100%),1fr));
+  gap:8px;
+  max-height:clamp(152px,34dvh,350px);
+  overflow:auto;
+  padding:8px;
+  border-top:1px solid var(--line)
+}
+#version-picture-options label {
+  display:grid;
+  grid-template-columns:auto minmax(0,1fr);
+  align-content:start;
+  align-items:center;
+  gap:6px;
+  padding:6px;
+  margin:0;
+  border-radius:8px;
+  border:1px solid var(--line);
+  cursor:pointer;
+  overflow-wrap:anywhere;
+  font-size:14px
+}
+#version-picture-options input {width:16px;height:16px;margin:0;accent-color:var(--accent)}
+#version-picture-options img,#version-picture-options label:first-child {grid-column:1/-1}
+#version-picture-options label:hover {background:var(--hover)}
+#version-picture-options label:has(:checked) {background:var(--accent-soft);border-color:var(--accent)}
+#version-picture-options label:has(:focus-visible) {outline:2px solid var(--accent)}
 .version-sort {
   display:flex;
   align-items:center;
@@ -2869,6 +2983,101 @@ label.setting-row {
   justify-content:space-between;
   flex-wrap:wrap
 }
+.gallery-heading {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:12px;
+  min-width:0;
+  overflow-wrap:anywhere
+}
+#gallery-auto {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  font-size:16px;
+  color:var(--text-soft);
+  min-height:40px;
+  overflow-wrap:anywhere
+}
+#gallery-auto-note {
+  margin:0 0 16px;
+  font-size:15px;
+  line-height:1.45
+}
+#gallery-recommendations {
+  font-size:23px;
+  margin:30px 0 14px
+}
+#gallery-home {
+  margin-top:22px
+}
+#pack-results:not([hidden]) ~ #gallery-home {
+  margin-top:0
+}
+#gallery-home.with-items + #pack-list {
+  margin-top:22px
+}
+#gallery-picture-form {
+  padding:26px;
+  max-height:calc(92dvh - 2px);
+  overflow:auto;
+  overflow-wrap:anywhere
+}
+#gallery-picture-heading {padding-right:36px}
+#gallery-picture-form .cover-choices {margin:20px 0}
+#gallery-picture-preview {
+  width:min(220px,100%);
+  max-height:150px;
+  object-fit:contain;
+  border-radius:8px
+}
+#gallery-picture-form .button {white-space:normal;max-width:100%}
+#gallery-picture-form .dialog-actions {flex-wrap:wrap}
+.gallery-tile {
+  display:flex;
+  flex-direction:column;
+  padding:0;
+  text-align:left;
+  color:inherit;
+  font:inherit
+}
+.gallery-tile:focus-visible {
+  outline-offset:3px
+}
+.gallery-tile .card-visual {
+  display:grid;
+  place-items:center;
+  width:100%
+}
+.gallery-tile .card-body {
+  width:100%;
+  display:flex;
+  align-items:baseline;
+  flex-wrap:wrap;
+  gap:6px 12px
+}
+.gallery-tile strong {
+  font-size:22px;
+  font-weight:600;
+  overflow-wrap:anywhere;
+  margin-right:auto
+}
+.gallery-tile .muted {
+  font-size:16px
+}
+.gallery-tile img {
+  min-width:0
+}
+#pack-list:has(.gallery-tile) {
+  grid-auto-rows:auto
+}
+.gallery-tile .folder-mosaic {
+  grid-auto-rows:minmax(0,1fr)
+}
+#packs-view[data-online] #pack-filter,#packs-view[data-online] #pack-type-bar {
+  display:none
+}
 #packs-view .button {
   min-width:0;
   max-width:100%;
@@ -3089,6 +3298,41 @@ label.setting-row {
 }
 #share-dialog {
   width:min(820px,calc(100vw - 32px))
+}
+#share-dialog.gallery-download {
+  width:min(610px,calc(100vw - 32px));
+  margin:auto
+}
+#gallery-download-title {
+  margin-bottom:8px;
+  overflow-wrap:anywhere
+}
+#gallery-download-name {
+  font-size:19px;
+  color:var(--text-soft);
+  overflow-wrap:anywhere;
+  padding-bottom:16px
+}
+.gallery-import-state {
+  display:grid;
+  gap:5px;
+  border:1px solid var(--line-strong);
+  background:var(--field);
+  border-radius:10px;
+  padding:15px 16px;
+  margin-bottom:14px
+}
+.gallery-import-state strong {
+  font-size:19px
+}
+.gallery-import-state.known strong {
+  color:var(--accent)
+}
+.gallery-import-state span {
+  color:var(--text-soft)
+}
+#share-dialog.gallery-download .dialog-actions {
+  flex-wrap:wrap
 }
 #export-games {
   width:100%;

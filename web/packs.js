@@ -46,6 +46,7 @@ function localPackCard(pack) {
     ${packContents(pack)}
     <div class="settings-buttons">
       <button class="button secondary small pack-edit" type="button">${escapeHTML(t(own ? "pack_edit" : "pack_copy"))}</button>
+      ${own ? `<button class="button secondary small pack-picture" type="button">${escapeHTML(t("gallery_picture"))}</button>` : ""}
       <button class="text-button danger pack-remove" type="button">${escapeHTML(t("pack_remove"))}</button>
       ${update && !own ? `<button class="button primary small" type="button" data-gallery-item="${escapeHTML(update.id)}">${escapeHTML(t("pack_update_available", {version: update.version}))}</button>` : ""}
     </div></article>`;
@@ -100,8 +101,8 @@ function renderPackList() {
   const online = packView === "gallery";
   const items = online ? galleryItems || [] : state.packs || [];
   const query = $("#pack-search").value.trim().toLocaleLowerCase(lang);
-  const type = $("#pack-filter").value, game = $("#pack-game").value;
-  const sub = online && ["map", "gametype", "film"].includes(type);
+  const type = online ? galleryKind : $("#pack-filter").value, game = $("#pack-game").value;
+  const sub = online && type !== "all";
   for (const button of $$("[data-gallery-kind], [data-pack-view]")) {
     const active = button.dataset.galleryKind ? online && button.dataset.galleryKind === type
       : button.dataset.packView === packView && !sub;
@@ -110,21 +111,24 @@ function renderPackList() {
     else button.removeAttribute("aria-current");
   }
   $('[data-pack-view="gallery"]').classList.toggle("within", sub);
-  const matches = items.filter(item => {
-    const kind = online ? item.kind : item.owned ? "owned" : "received";
+  const matches = online ? [] : items.filter(item => {
+    const kind = item.owned ? "owned" : "received";
     if (type !== "all" && kind !== type) return false;
-    const games = online ? item.games : packGames(item);
+    const games = packGames(item);
     if (game !== "all" && !games.includes(game)) return false;
-    const names = online ? [item.name, item.description] : [item.name, ...item.versions[0].items.map(file => file.name)];
+    const names = [item.name, ...item.versions[0].items.map(file => file.name)];
     return names.join(" ").toLocaleLowerCase(lang).includes(query);
   });
   const list = $("#pack-list");
   list.classList.toggle("grid", online);
   for (const button of $$("#pack-type-bar button"))
     button.setAttribute("aria-pressed", String(button.dataset.packType === type));
-  $("#pack-results").hidden = !items.length || !matches.length || Boolean(online && (galleryBusy || galleryError));
-  $("#pack-result-count").textContent = counted("results", matches.length);
-  const cards = matches.map(online ? galleryCard : localPackCard).join("");
+  const listing = online ? galleryListing(items, query, game) : null;
+  if (!online) {
+    $("#pack-results").hidden = !matches.length;
+    $("#pack-result-count").textContent = counted("results", matches.length);
+  }
+  const cards = online ? listing.cards : matches.map(localPackCard).join("");
   if (list.packContent !== cards) {
     const open = $$("details[open]", list).map(el => [el.closest("article").dataset.localPack, el.dataset.edition]);
     list.innerHTML = cards;
@@ -138,17 +142,15 @@ function renderPackList() {
   status.textContent = "";
   if (online && galleryBusy) status.textContent = t("gallery_loading");
   else if (online && galleryError) status.textContent = t(galleryError);
-  else if (!matches.length && (!online || galleryItems)) status.textContent = t(!online && !items.length ? "pack_empty" : "empty_search_title");
+  else if (online && galleryItems && !listing.found) status.textContent = t(items.length ? "empty_search_title" : "gallery_empty");
+  else if (!online && !matches.length) status.textContent = t(items.length ? "empty_search_title" : "pack_empty");
   status.hidden = !status.textContent;
 }
 
 function renderPackView() {
   if (packArchive !== state.archive) {
     packArchive = state.archive;
-    galleryVisit++;
-    gallerySession = galleryItems = null;
-    galleryError = "";
-    galleryBusy = false;
+    clearGallery();
     $("#pack-search").value = "";
     $("#pack-list").replaceChildren();
     $("#pack-list").packContent = "";
@@ -156,6 +158,7 @@ function renderPackView() {
   $("#files-view").hidden = Boolean(packView);
   $("#packs-view").hidden = !packView;
   $("#packs-count").textContent = (state.packs || []).length;
+  galleryMenu();
   if (!packView) {
     for (const button of $$("[data-gallery-kind], [data-pack-view]")) {
       button.classList.remove("active", "within");
@@ -166,7 +169,7 @@ function renderPackView() {
     return;
   }
   const online = packView === "gallery";
-  $("#packs-title").textContent = t(online ? "online_gallery" : "my_packs");
+  if (!online) $("#packs-title").textContent = t("my_packs");
   $("#pack-actions").hidden = online;
   $("#gallery-intro").hidden = !online || Boolean(galleryItems);
   $("#gallery-hint").textContent = t(galleryState?.configured ? "gallery_hint" : "gallery_unconfigured");
@@ -174,12 +177,11 @@ function renderPackView() {
   $("#gallery-connect").disabled = galleryBusy;
   const items = online ? galleryItems || [] : state.packs || [];
   $("#pack-filters").hidden = !items.length;
-  const filters = online ? [["pack", "packs"], ["map", "map_variants"], ["gametype", "game_types"], ["film", "films"]]
-    : [["owned", "pack_owned"], ["received", "pack_received"]];
-  const filterLabel = online ? t("gallery_type") : t("packs");
+  const filters = [["owned", "pack_owned"], ["received", "pack_received"]];
+  const filterLabel = t("packs");
   $("#pack-filter").setAttribute("aria-label", filterLabel);
   $("#pack-type-bar").setAttribute("aria-label", filterLabel);
-  setPackFilter($("#pack-filter"), [["all", online ? "gallery_all_types" : "game_all"], ...filters].map(([key, label]) => [key, t(label)]));
+  setPackFilter($("#pack-filter"), [["all", "game_all"], ...filters].map(([key, label]) => [key, t(label)]));
   const bar = $("#pack-type-bar");
   const options = [...$("#pack-filter").options];
   const signature = JSON.stringify(options.map(option => [option.value, option.text]));
@@ -197,7 +199,8 @@ function renderPackView() {
     }));
     bar.dataset.options = signature;
   }
-  const games = [...new Set(items.flatMap(item => online ? item.games : packGames(item)))].sort();
+  const scoped = online && galleryKind !== "all" ? items.filter(item => item.kind === galleryKind) : items;
+  const games = [...new Set(scoped.flatMap(item => online ? item.games : packGames(item)))].sort();
   setPackFilter($("#pack-game"), [["all", t("folder_all_games")], ...games.map(game => [game, gameLabel(game)])]);
   $("#pack-game").hidden = games.length < 2;
   renderPackList();
@@ -406,6 +409,8 @@ async function readGalleryStatus() {
     if (request !== galleryRequest) return;
     if (canRefreshPreference(true)) {
       pendingPreferences.delete(true);
+      if (current.gallery_on_open === false && (galleryAutomatic || galleryState?.gallery_on_open) && !gallerySaving)
+        clearGallery();
       galleryState = current;
       showPackSettings();
       if (packView) renderPackView();
@@ -437,18 +442,23 @@ async function setPackUpdates(checked) {
   }
 }
 
-async function loadGallery() {
+async function loadGallery(automatic = false) {
   if (galleryBusy || !galleryState?.configured) return;
+  if (automatic && (!galleryAutoEnabled() || packView !== "gallery")) return;
   galleryBusy = true;
+  const previousAutomatic = galleryAutomatic;
+  galleryAutomatic = automatic;
   const archive = state.archive, visit = ++galleryVisit;
   const current = () => visit === galleryVisit && archive === state.archive;
   galleryError = "";
   renderPackView();
   try {
-    const result = await api("gallery/list", {connect:true});
+    const result = await api("gallery/list", automatic ? {automatic:true} : {connect:true});
     if (!current()) return;
     galleryItems = result.items;
     gallerySession = result.session;
+    galleryCollections = result.collections || [];
+    galleryFeatured = result.featured || [];
     if (galleryState?.preference === true && !pendingPreferences.has(true)) {
       // Discard the old comparison while the service confirms the catalog used for pack previews.
       galleryState = {...galleryState, status:"waiting", items:[]};
@@ -457,6 +467,7 @@ async function loadGallery() {
     }
   } catch (error) {
     if (current()) {
+      galleryAutomatic = previousAutomatic;
       galleryError = ["gallery_invalid", "gallery_changed", "library_changed"].includes(error.code)
         ? "error_" + error.code : "error_gallery_unavailable";
     }
@@ -472,8 +483,7 @@ function previewGalleryItem(identifier) {
   const online = packView === "gallery";
   const item = (online ? galleryItems : galleryState?.items)?.find(entry => entry.id === identifier);
   if (!item) return;
-  openSharing("import");
-  $("#import-file").closest("label").hidden = true;
+  openSharing("import", undefined, item);
   prepareImport({...item, session: online ? gallerySession : null});
 }
 
@@ -488,12 +498,16 @@ function bindPacks() {
   document.addEventListener("pointerdown", () => { lastTypeFocus = null; });
   const arrangeSearch = () => {
     const active = document.activeElement;
+    if (narrow.matches === (row.firstElementChild === search)) return;
     if (narrow.matches) row.prepend(search);
     else row.append(search);
     if (active === $("#pack-search")) active.focus({preventScroll:true});
   };
   arrangeSearch();
   narrow.addEventListener("change", arrangeSearch);
+  row.addEventListener("focusin", event => {
+    if (event.target === $("#pack-search")) arrangeSearch();
+  });
   compact.addEventListener("change", () => {
     if (!lastTypeFocus || !packView || row.hidden) return;
     const active = document.activeElement;
@@ -501,20 +515,23 @@ function bindPacks() {
     const target = compact.matches ? select : $('[aria-pressed="true"]', bar);
     target?.focus({preventScroll:true});
   });
-  for (const button of $$("[data-pack-view]")) button.onclick = () => openPackView(button.dataset.packView);
+  bindGallery();
+  for (const button of $$("[data-pack-view]")) button.onclick = () =>
+    button.dataset.packView === "gallery" ? enterGallery() : openPackView(button.dataset.packView);
   $("#packs-button").disabled = false;
-  for (const button of $$("[data-gallery-kind]")) button.onclick = () => openPackView("gallery", button.dataset.galleryKind);
+  for (const button of $$("[data-gallery-kind]")) button.onclick = () => enterGallery(button.dataset.galleryKind);
   $("#pack-create").onclick = () => startPackExport();
   $("#pack-import").onclick = () => openSharing("import");
   $("#pack-filter").onchange = $("#pack-game").onchange = $("#pack-search").oninput = renderPackList;
   $("#pack-list").onclick = event => {
     const button = event.target.closest("button");
-    if (!button) return;
+    if (!button || button.dataset.galleryCollection) return;
     if (button.dataset.galleryInfo) return showGalleryInfo(button.dataset.galleryInfo);
     if (button.dataset.galleryItem) return previewGalleryItem(button.dataset.galleryItem);
     if (button.dataset.packEntry) return openDetail("entry:" + button.dataset.packEntry);
     const pack = state.packs.find(item => item.id === button.closest("article").dataset.localPack);
     if (pack && button.classList.contains("pack-remove")) return removePack(pack);
+    if (pack?.owned && button.classList.contains("pack-picture")) return prepareGalleryPicture(pack);
     if (pack) startPackExport(pack);
   };
   $("#export-pack").onchange = () => {
@@ -523,7 +540,7 @@ function bindPacks() {
     preparePackEditor();
   };
   $("#pack-name").oninput = () => { clearExport(true); updateExportChoices(); };
-  $("#gallery-connect").onclick = loadGallery;
+  $("#gallery-connect").onclick = () => loadGallery();
   $("#pack-update-settings input").onchange = event => setPackUpdates(event.target.checked);
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) clearTimeout(galleryTimer);

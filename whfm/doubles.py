@@ -10,6 +10,7 @@ one, after it the new one. The next start goes on where it stopped.
 4. The others' files are removed, each only while an identical copy lies in the oldest entry's folder.
 """
 
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -38,6 +39,79 @@ class MergeError(Exception):
 
 def digest_of(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def retire_padding(library, entry_id, target, identity, data):
+    """Only after an explicit archive of an intact unpadded variant. Never trim, rewrite or remove a source.
+
+    Commit the catalog first. A crash in between leaves an unregistered copy, reported by the normal scan.
+    If the final check or unlink fails, report the retained path and keep the new original.
+    """
+    from .importing import checked_copy, hold_read_only, remove_checked, valid_destination
+    from .library import plain_variant
+    from .sharing import inspect_original
+    from .transfer import check_published
+
+    root = library.archive
+    raw = hashlib.sha256(data).hexdigest()
+    if target.parent != root / "files" / entry_id or target.suffix not in (".mvar", ".bin") or target.stem != raw:
+        return []
+    relative = target.relative_to(root).as_posix()
+    if not valid_destination(relative, raw):
+        return []
+    redundant = []
+    with ExitStack() as held:
+        hold_read_only(target, held)
+        check_published(target, identity)
+        if checked_copy(target) != (identity, raw):
+            raise OSError("the new original changed")
+        with library.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""SELECT e.digest, e.metadata FROM entries e JOIN originals o ON e.id=o.entry_id
+                                WHERE e.id=? AND o.raw_digest=? AND o.relative_path=?""", (entry_id, raw, relative)).fetchone()
+            if not row:
+                return []
+            meta = json.loads(row["metadata"])
+            if meta.get("format") == "reclaimer" or meta.get("kind") not in ("map", "gametype"):
+                return []
+            game, kind = meta.get("game", "Halo3"), meta["kind"]
+            fresh = inspect_original(data, game, kind)
+            if not fresh or fresh["digest"] != row["digest"] or not plain_variant(fresh):
+                return []
+            others = db.execute("SELECT relative_path, raw_digest FROM originals WHERE entry_id=? AND raw_digest!=?",
+                                (entry_id, raw)).fetchall()
+            for name, old_raw in others:
+                path = root / name
+                if path.parent != target.parent or path.suffix != target.suffix or not valid_destination(name, old_raw):
+                    continue
+                try:
+                    before, actual = checked_copy(path)
+                    if not before or actual != old_raw or before[2] <= len(data):
+                        continue
+                    check_published(path, before)
+                    with path.open("rb") as stream:
+                        if stream.read(len(data)) != data or any(any(chunk) for chunk in iter(lambda: stream.read(65536), b"")):
+                            continue
+                    if checked_copy(path) != (before, old_raw):
+                        continue
+                except (OSError, RuntimeError):
+                    continue
+                redundant.append((path, before, old_raw))
+                db.execute("DELETE FROM originals WHERE entry_id=? AND raw_digest=? AND relative_path=?", (entry_id, old_raw, name))
+                db.execute("DELETE FROM file_hashes WHERE path=?", (str(path),))
+                if meta.get("raw_digest") == old_raw:
+                    meta.update({key: fresh[key] for key in ("raw_digest", "size", "container_size", "trailer_bytes", "unknown_trailer")})
+                    db.execute("UPDATE entries SET metadata=? WHERE id=?", (json.dumps(meta), entry_id))
+            check_published(target, identity)
+        kept = []
+        for path, before, old_raw in redundant:
+            try:
+                if remove_checked(path, before, old_raw, [(target, identity, raw)]):
+                    continue
+            except (OSError, RuntimeError):
+                pass
+            kept.append(str(path))
+        return kept
 
 
 def fingerprint(db):

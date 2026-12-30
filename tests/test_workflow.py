@@ -5598,7 +5598,7 @@ class DoublesTest(unittest.TestCase):
         sources = library.scan()["sources"]
         self.assertEqual(len({source["metadata"]["digest"] for source in sources}), 1)
         by_name = {source["filename"]: source["id"] for source in sources}
-        result = library.archive_sources([by_name["a.mvar"], by_name["b.mvar"]])
+        result = library.archive_sources([by_name["a.mvar"], by_name["c.mvar"]])
         entry, = result["state"]["entries"]
         self.assertEqual((len(set(result["entry_ids"])), len(entry["originals"]), len(entry["sources"])), (1, 1, 3))
         (library.archive / entry["originals"][0]["relative_path"]).unlink()  # the only original is lost: the next one is stored
@@ -9850,20 +9850,44 @@ class ListsTest(unittest.TestCase):
             with self.assertRaisesRegex(LibraryError, code):
                 call()
 
-    def test_only_map_variants_that_can_go_into_mcc_get_labels(self):
+    def test_reclaimer_only_maps_and_game_types_and_films_cannot_be_labeled(self):
         reclaimer = self.root / "Project Reclaimer"
         (reclaimer / "Maps").mkdir(parents=True)
         (reclaimer / "Maps" / "castle.json").write_bytes(reclaimer_map("Castle"))
-        types = self.folders["first"].parent / "GameType"
-        types.mkdir()
-        (types / "type.bin").write_bytes(sample_gametype("Type"))
+        (reclaimer / "Game Modes").mkdir()
+        (reclaimer / "Game Modes" / "type.json").write_bytes(reclaimer_gametype("Type"))
+        movies = self.temporary.parent / "Movie"
+        movies.mkdir()
+        (movies / "asq_film.mov").write_bytes(sample_film("Film", data=b"test"))
         self.library.save_settings({"reclaimer_root": str(reclaimer)})
         self.library.archive_sources(list(self.library.sources))
+        self.library.transfer.thread.join(10)
         entries = {entry["metadata"]["name"]: entry["id"] for entry in self.library.state()["entries"]}
-        for name in ("Castle", "Type"):
+        for name in ("Castle", "Type", "Film"):
             with self.assertRaisesRegex(LibraryError, "label_only_maps"):
                 self.library.label_entries([entries["Map 01"], entries[name]], name="New")
         self.assertEqual(len(self.library.state()["labels"]), 3)  # all or nothing
+
+    def test_mixed_label_marks_mcc_game_types_but_lists_only_manage_maps(self):
+        types = self.temporary.parent / "GameType"
+        types.mkdir()
+        (types / "type.bin").write_bytes(sample_gametype("Type"))
+        self.library.scan()
+        game_type, = self.library.archive_sources(list(self.library.sources))["entry_ids"]
+        state = self.library.label_entries([self.ids[1], game_type], name="OG", as_list=True)
+        og = next(label for label in state["labels"] if label["name"] == "OG")
+        self.assertEqual((og["count"], og["map_count"]), (2, 1))
+        self.assertCountEqual([row["id"] for row in state["entries"] if og["id"] in row["label_ids"]],
+                              [self.ids[1], game_type])
+        plan, result = self.run_list(og["id"])
+        self.assertEqual((self.names(plan["coming"]), result["installed"], self.there()), ([1], ["Map 01"], [1]))
+        self.assertFalse((self.folders["first"].parent / "GameType").exists())
+        state = self.library.label_entries([self.ids[1]], remove=[og["id"]])
+        only_type = next(label for label in state["labels"] if label["id"] == og["id"])
+        self.assertEqual((only_type["count"], only_type["map_count"]), (1, 0))
+        with self.assertRaisesRegex(LibraryError, "list_empty"):
+            self.library.plan_list(og["id"], "first", self.b)
+        self.assertEqual(self.there(), [1])
 
     def test_a_list_may_hold_maps_of_several_games(self):
         reach = self.mcc / "LocalFiles/first/HaloReach/Map"

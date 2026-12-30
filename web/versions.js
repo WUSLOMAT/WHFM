@@ -258,17 +258,30 @@ function versionMember(item, marks) {
     </div></div>`;
 }
 
+// A group keeps its picture across folder, sort and search changes. The timeline determines what "newest" means.
+function versionPicture(ids, cover, index) {
+  let automatic;
+  for (let i = ids.length - 1; i >= 0; i--) {
+    const entry = index.get(ids[i]).item.entry;
+    automatic ||= cardPicture(entry);
+    if (!cover && automatic) break;
+    const chosen = cover && entry.screenshots.find(shot => shot.id === cover && shot.thumbnail_available !== false);
+    if (chosen) return chosen;
+  }
+  return automatic;
+}
+
 function versionTile(group, maps) {
   const expanded = openVersions.has(group.id), all = maps.every(item => selection.has(item.key));
-  const shot = maps.map(item => cardPicture(item.entry)).find(Boolean);
+  const ids = versionOrder(group), shot = versionPicture(ids, group.cover_id, versionIndex);
   const preview = shot ? picture(shot, ["480", "960"], "320px", "480", 'alt="" loading="lazy" decoding="async"') : "";
   const count = maps.length === group.members.length ? counted("version_count", maps.length)
     : t("version_matches", {count: maps.length, total: group.members.length});
   const base = cardMap(maps[0].metadata);
   const sameMap = base && group.members.every(member => cardMap(versionIndex.get(member.entry_id).item.metadata) === base);
   const select = shown(2) ? `<label class="card-check-area"><input class="card-check version-check" type="checkbox" aria-label="${escapeHTML(t("version_select", {group: group.name, count}))}" ${all ? "checked" : ""}></label>` : "";
-  const ids = expanded ? versionOrder(group) : [], marks = versionMarks(ids), shownItems = new Map(maps.map(item => [item.entry.id, item]));
-  const cardIds = state.settings.version_cards === "newest" ? [...ids].reverse() : ids;  // else as in the timeline
+  const marks = expanded && versionMarks(ids), shownItems = new Map(maps.map(item => [item.entry.id, item]));
+  const cardIds = !expanded ? [] : state.settings.version_cards === "newest" ? [...ids].reverse() : ids;
   const manage = shown(2) ? `<button type="button" class="button secondary small manage-versions">${escapeHTML(t("version_manage"))}</button>` : "";
   return `<section class="version-set${expanded ? " expanded" : ""}" data-group="${group.id}">
       <div class="card version-tile${all ? " selected" : ""}" data-keys="${maps.map(item => item.key).join(" ")}" draggable="true">${select}
@@ -277,7 +290,7 @@ function versionTile(group, maps) {
           <div class="card-body"><span class="card-kind">${escapeHTML(gameLabel(group.game))}</span>
             ${sameMap ? `<span class="card-map">${escapeHTML(base)}</span>` : ""}
             <h3><span aria-hidden="true">${expanded ? "▾" : "▸"}</span> ${escapeHTML(group.name)}</h3></div>
-        </button>${ids.length > 1 ? versionLine(group, ids, marks, maps) : ""}${manage}
+        </button>${expanded && ids.length > 1 ? versionLine(group, ids, marks, maps) : ""}${manage}
       </div>
       <div class="version-branch" id="versions-${group.id}" ${expanded ? "" : "hidden"}>
         ${cardIds.filter(id => shownItems.has(id)).map(id => versionMember(shownItems.get(id), marks)).join("")}
@@ -433,6 +446,7 @@ function versionsHold({sent: request, known}) {
     one.members.length === entry_ids.length && entry_ids.every(id => of(one, id)));
   const placed = group && savedOrder(group);
   return Boolean(group) && (name === undefined || group.name === name) &&
+    (!request.cover_id || (group.cover_id ?? null) === request.cover_id[1]) &&
     Object.entries(sent).every(([id, fields]) => Object.entries(fields).every(([field, [, after]]) => of(group, id)?.[field] === after)) &&
     (!order || String(order[1] && placed ? placed.filter(id => order[1].includes(id)) : placed) === String(order[1]));
 }
@@ -483,10 +497,13 @@ function stillThere(kept, group) {
       else if (own.parent_id && !members.has(own.parent_id[0])) own.parent_id = [null, own.parent_id[1]];
       if (members.has(id) && Object.keys(own).length) changes[id] = own;
     }
-    return {...request, changes, ...(order ? {order} : {})};
+    const result = {...request, changes, ...(order ? {order} : {})};
+    if (result.cover_id?.[1] && !state.entries.some(entry => members.has(entry.id) &&
+        entry.screenshots.some(shot => shot.id === result.cover_id[1] && shot.thumbnail_available !== false))) delete result.cover_id;
+    return result;
   };
   const left = without(kept.left);
-  return members.size && (Object.keys(left.changes).length || left.name !== undefined || left.order) ? {left, sent: without(kept.sent)} : null;
+  return members.size && (Object.keys(left.changes).length || left.name !== undefined || left.order || left.cover_id) ? {left, sent: without(kept.sent)} : null;
 }
 function forgetVersions() {
   for (const [key, kept] of versionDrafts) {
@@ -504,6 +521,10 @@ function forgetVersions() {
 function clearVersionForms() {
   if (!$("#version-dialog").open) {
     $("#version-rows").replaceChildren();
+    $("#version-picture").open = false;
+    $("#version-picture-options").replaceChildren();
+    $("#version-picture-preview").replaceChildren();
+    $("#version-picture-caption").textContent = "";
     $("#version-parent").replaceChildren();
     $("#version-name").value = $("#version-designation").value = "";
   }
@@ -560,6 +581,10 @@ async function editVersion(id) {
   for (const member of group.members) if (index.has(member.entry_id)) index.set(member.entry_id, {...index.get(member.entry_id), group, member});
   let saved = savedOrder(group), fault = false;
   const form = $("#version-form"), rows = $("#version-rows"), parent = $("#version-parent"), designation = $("#version-designation");
+  const picker = $("#version-picture"), options = $("#version-picture-options");
+  picker.open = false;
+  group.cover_id ??= null;
+  let cover = group.cover_id;
   $("#version-name").value = group.name;
   formError(form);
   // Keep the entire draft in the dialog. Only fields that differ from the snapshot go back to the library.
@@ -598,12 +623,14 @@ async function editVersion(id) {
       if (Object.keys(fields).length) changes[before.entry_id] = fields;
     }
     const rename = name === group.name ? {} : {name, previous_name: group.name};
-    return {operation: "update", group_id: group.id, changes, ...rename, ...(sorted() ? {order: [saved, order && sequence()]} : {})};
+    const pictureChange = cover === group.cover_id ? {} : {cover_id: [group.cover_id, cover]};
+    return {operation: "update", group_id: group.id, changes, ...rename, ...pictureChange, ...(sorted() ? {order: [saved, order && sequence()]} : {})};
   };
   // The draft: what is left to save, and as long as an answer is missing also what is again as it was before it was sent.
   const drafted = () => {
     const now = left();
     if (!sent) return now;
+    if (sent.cover_id && !now.cover_id) now.cover_id = [group.cover_id, group.cover_id];
     const changes = {...now.changes};
     for (const [entry_id, fields] of Object.entries(sent.changes)) {
       const before = group.members.find(member => member.entry_id === entry_id);
@@ -611,18 +638,21 @@ async function editVersion(id) {
     }
     return {...now, changes, ...(sent.name !== undefined && now.name === undefined ? {name: group.name, previous_name: group.name} : {}), ...(sent.order && !now.order ? {order: [saved, saved]} : {})};
   };
-  const edited = () => { const {changes, name, order: places} = drafted(); return Boolean(Object.keys(changes).length || name !== undefined || places); };
+  const edited = () => { const {changes, name, order: places, cover_id} = drafted(); return Boolean(Object.keys(changes).length || name !== undefined || places || cover_id); };
   const remember = () => keepVersions(key, edited() ? stillThere({left: drafted(), sent}, state.version_groups.find(one => one.id === group.id)) : null);
   const discardWarning = () => edited() ? "\n\n" + t("version_discard") : "";
   // This is stored now: what was typed since is a draft compared with it. Where nothing else is another, the window's questions
   // count for the group as it is by now.
-  const adopt = ({operation, group_id, entry_id, name, changes: stored, order: places}) => {
+  const adopt = ({operation, group_id, entry_id, name, changes: stored, order: places, cover_id}) => {
     if (!["update", "remove"].includes(operation) || group_id !== group.id) return;
     const now = state.version_groups.find(one => one.id === group.id);
     if (operation === "remove") {
       if (!now) return;  // it was the last one
       const others = ids => ids && ids.filter(one => one !== entry_id);
       group.members = group.members.filter(member => member.entry_id !== entry_id);
+      const removed = index.get(entry_id)?.item.entry.screenshots || [];
+      if (removed.some(shot => shot.id === cover)) cover = null;
+      if (removed.some(shot => shot.id === group.cover_id)) group.cover_id = null;
       draft.delete(entry_id);
       for (const one of [...group.members, ...draft.values()]) if (one.parent_id === entry_id) one.parent_id = null;
       [saved, order] = [others(saved), others(order)];
@@ -631,14 +661,18 @@ async function editVersion(id) {
     } else {
       sent = null;
       if (name !== undefined) group.name = name;
+      if (cover_id) group.cover_id = cover_id[1];
       if (places) saved = places[1];
       for (const member of group.members) for (const [field, [, after]] of Object.entries(stored[member.entry_id] || {})) member[field] = after;
     }
     const based = (one, on) => String(one.members.filter(member => member.parent_id === on).map(member => member.entry_id).sort());
-    let same = now.name === group.name && now.members.length === group.members.length && String(savedOrder(now)) === String(saved);
+    let same = now.name === group.name && (now.cover_id ?? null) === group.cover_id && now.members.length === group.members.length && String(savedOrder(now)) === String(saved);
     for (const member of group.members) {
       const there = now.members.find(one => one.entry_id === member.entry_id);
-      if (there && now.name === group.name && there.designation === member.designation && there.parent_id === member.parent_id &&
+      const pictures = index.get(member.entry_id)?.item.entry.screenshots || [];
+      const samePicture = (now.cover_id ?? null) === group.cover_id ||
+        !pictures.some(shot => shot.id === now.cover_id || shot.id === group.cover_id);
+      if (there && samePicture && now.name === group.name && there.designation === member.designation && there.parent_id === member.parent_id &&
           based(now, member.entry_id) === based(group, member.entry_id)) member.revision = there.revision;
       else same = false;
     }
@@ -654,6 +688,9 @@ async function editVersion(id) {
       }
     }
     if (kept.left.name !== undefined && was(group.name, [kept.left.previous_name, kept.left.name], own.name)) $("#version-name").value = kept.left.name;
+    const picture = kept.left.cover_id;
+    if (picture && was(group.cover_id, picture, own.cover_id?.[1]) && (picture[1] === null ||
+        group.members.some(m => index.get(m.entry_id)?.item.entry.screenshots.some(shot => shot.id === picture[1] && shot.thumbnail_available !== false)))) cover = picture[1];
     const [before, after] = kept.left.order || [];
     if (kept.left.order && was(String(saved), [String(before), String(after)], own.order && String(own.order[1])) &&
         (!after || after.length === group.members.length && after.every(one => draft.has(one)))) order = after;
@@ -669,9 +706,48 @@ async function editVersion(id) {
     }
   };
   $("#version-name").oninput = remember;
+  const thumb = shot => picture(shot, ["480"], "144px", "480", 'alt="" loading="lazy" decoding="async"');
+  const auto = t("version_picture_auto"), preview = $("#version-picture-preview");
+  const choices = new Map();
+  for (const {entry_id} of group.members) {
+    const {item} = index.get(entry_id);
+    item.entry.screenshots.forEach((shot, position) => {
+      if (shot.thumbnail_available !== false) choices.set(shot.id,
+        title(item) + " · " + t("version_picture_number", {number: position + 1}));
+    });
+  }
+  const showPicture = ids => {
+    const shot = versionPicture(ids, cover, index);
+    picker.hidden = !shot;
+    if (!shot) return;
+    if (preview.dataset.shot !== shot.id || !preview.firstChild) {
+      preview.innerHTML = thumb(shot);
+      preview.dataset.shot = shot.id;
+    }
+    $("#version-picture-caption").textContent = choices.get(cover) || auto;
+  };
+  const listPictures = () => {
+    if (!picker.open) return;
+    const ids = sequence().reverse();
+    const choice = (id, caption, image = "") => `<label>${image}<input type="radio" name="version-picture" value="${escapeHTML(id)}"${id === (cover || "") ? " checked" : ""}><span>${escapeHTML(caption)}</span></label>`;
+    const parts = [choice("", auto)];
+    for (const key of ids) for (const shot of index.get(key).item.entry.screenshots) {
+      const option = choices.get(shot.id);
+      if (option) parts.push(choice(shot.id, option, thumb(shot)));
+    }
+    options.innerHTML = parts.join("");
+  };
+  picker.ontoggle = listPictures;
+  options.onchange = event => {
+    cover = event.target.value || null;
+    showPicture(sequence());
+    remember();
+  };
   // The newest version is on top.
   const refresh = () => {
     const ids = sequence(), marks = marksOf(ids), names = new Map(), counts = new Map(), top = rows.scrollTop;
+    showPicture(ids);
+    listPictures();
     for (const key of ids) {
       const {item} = index.get(key);
       const text = [title(item), creatorInfo(item).name, when(item.metadata.variant_date, 3) || t("version_undated")].filter(Boolean).join(" · ");

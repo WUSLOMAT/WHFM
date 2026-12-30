@@ -584,7 +584,10 @@ class Plan:
         existing = {r["name"].casefold(): r for r in self.db.execute("SELECT * FROM labels")}
         present = {tuple(r) for r in self.db.execute("SELECT label_id, entry_id FROM entry_labels")}
         plain = {r[0] for r in self.db.execute("SELECT label_id FROM plain_labels")}
-        for label in self.source.manifest["labels"]:
+        labels = self.source.manifest["labels"]
+        if self.source.gallery_label is not None:
+            labels = [{**self.source.gallery_label, "entries": [1]}]
+        for label in labels:
             name = label["name"]
             self.summary["names"].append(name)
             local = existing.get(name.casefold())
@@ -609,6 +612,9 @@ class Plan:
                 self.add("INSERT INTO labels VALUES (?, ?, ?)", key, name, self.source.date)
                 if not as_list:
                     self.add("INSERT INTO plain_labels VALUES (?)", key)
+            if self.source.gallery_label is not None:
+                self.summary["gallery_label"] = {"name": local["name"] if local else name,
+                                                 "as_list": key not in plain if local else as_list}
             for n in label["entries"]:
                 if (key, self.ids[n]) not in present:
                     self.add("INSERT INTO entry_labels VALUES (?, ?)", key, self.ids[n])
@@ -2687,12 +2693,17 @@ def write(root, relative, member, staging):
 class Import:
     """Preview keeps the exact validated bytes and locally generated IDs until confirmation or cancellation."""
 
-    def __init__(self, library, archive, data, progress=lambda count, total: None, *, check=lambda: None):
+    def __init__(self, library, archive, data, progress=lambda count, total: None, *, check=lambda: None, gallery_label=None):
         self.check = check
         self.progress = progress
         self.data = data
         self.manifest, self.files, self.pictures, self.zip = package.unpack(data, progress, check)
         try:
+            self.gallery_label = gallery_label
+            if gallery_label is not None:
+                entries = self.manifest["entries"]
+                if "pack" in self.manifest or len(entries) != 1 or entries[0]["kind"] != "gametype":
+                    raise LibraryError("gallery_changed")
             self.plan(library, archive)
         except BaseException:
             self.close()
