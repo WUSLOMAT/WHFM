@@ -30,6 +30,12 @@ def github_reply(tag="v0.31.7", **fields):
     return BytesIO(json.dumps(data).encode())
 
 
+def github_zip(tag="v0.31.7"):
+    name = f"WHFM-{tag.removeprefix('v')}.zip"
+    return {"name": name, "state": "uploaded", "size": 21_897_995, "digest": "sha256:" + "ab" * 32,
+            "browser_download_url": f"https://github.com/{REPOSITORY}/releases/download/{tag}/{name}"}
+
+
 def setUpModule():
     fixtures.setUpModule()
 
@@ -53,6 +59,47 @@ class ReleaseTest(unittest.TestCase):
                     send.return_value = github_reply(**fields)
                     with self.assertRaises(ValueError):
                         updates.latest_release(REPOSITORY)
+
+    def test_valid_program_zip_adds_only_its_byte_size(self):
+        with mock.patch.object(updates, "__version__", "0.31.6"), mock.patch.object(updates, "build_opener") as opener:
+            send = opener.return_value.open
+            for tag, size in (("v0.31.7", 1), ("0.31.7", 256 * 1024 ** 2)):
+                with self.subTest(tag=tag, size=size):
+                    asset = {**github_zip(tag), "size": size}
+                    send.return_value = github_reply(tag, assets=[{"name": "notes.txt"}, asset])
+                    self.assertEqual(updates.latest_release(REPOSITORY), {
+                        "version": "0.31.7", "url": f"https://github.com/{REPOSITORY}/releases/tag/{tag}",
+                        "download_size": asset["size"]})
+            self.assertEqual(send.call_count, 2)
+
+    def test_missing_ambiguous_or_invalid_program_zip_keeps_the_release_link(self):
+        asset = github_zip()
+        url = asset["browser_download_url"]
+        with mock.patch.object(updates, "__version__", "0.31.6"), mock.patch.object(updates, "build_opener") as opener:
+            send = opener.return_value.open
+
+            def check_link(assets):
+                send.return_value = github_reply(assets=assets)
+                self.assertEqual(updates.latest_release(REPOSITORY), RELEASE)
+
+            for assets in (None, {}, [], [None], [github_zip("v0.31.8")], [asset, asset], [asset, {"name": asset["name"]}]):
+                with self.subTest(assets=assets):
+                    check_link(assets)
+            for key in asset:
+                with self.subTest(missing=key):
+                    check_link([{k: v for k, v in asset.items() if k != key}])
+            for key, values in {
+                "name": ("WHFM-v0.31.7.zip", "WHFM-0.31.7.zip.exe"),
+                "state": ("starter", None),
+                "size": (True, 0, -1, 123.0, "123", 256 * 1024 ** 2 + 1),
+                "digest": (None, 42, "a" * 64, "sha512:" + "a" * 64, "sha256:" + "a" * 63,
+                           "sha256:" + "g" * 64, asset["digest"] + "\n"),
+                "browser_download_url": (url.replace("github.com", "example.invalid"), url.replace("WUSLOMAT", "Test"),
+                                         url.replace("v0.31.7", "0.31.7"), url + "?download=1", url + ".exe"),
+            }.items():
+                for value in values:
+                    with self.subTest(key=key, value=value):
+                        check_link([{**asset, key: value}])
 
     def test_only_newer_stable_versions_are_offered(self):
         with mock.patch.object(updates, "__version__", "0.9.9"), mock.patch.object(updates, "build_opener") as opener:
@@ -112,6 +159,23 @@ class UpdateConsentTest(unittest.TestCase):
         while not condition():
             self.assertLess(time.monotonic(), deadline)
             time.sleep(.01)
+
+    def test_update_api_exposes_only_the_zip_size_after_consent(self):
+        asset = github_zip()
+        with mock.patch.object(updates, "__version__", "0.31.6"), mock.patch.object(updates, "RELEASE_REPOSITORY", REPOSITORY), \
+                mock.patch.object(updates, "build_opener") as opener:
+            send = opener.return_value.open
+            send.return_value = github_reply(assets=[asset])
+            server = self.serve()
+            self.assertIsNone(self.api(server, "updates")["release"])
+            send.assert_not_called()
+            self.api(server, "settings", {"check_updates": True})
+            server.service_actions()
+            self.wait_for(lambda: server.updates.snapshot()["status"] == "available")
+            self.assertEqual(self.api(server, "updates")["release"], {**RELEASE, "download_size": asset["size"]})
+            self.api(server, "settings", {"check_updates": False})
+            self.assertIsNone(self.api(server, "updates")["release"])
+            send.assert_called_once()
 
     def test_saved_opt_in_then_opt_out_during_request_survives_restart(self):
         self.library.save_settings({"language": "de"})
@@ -213,7 +277,7 @@ class UpdateConsentTest(unittest.TestCase):
         with mock.patch.object(updates, "RELEASE_REPOSITORY", REPOSITORY), mock.patch.object(updates, "__version__", "0.31.6"), \
                 mock.patch.object(updates, "build_opener") as opener:
             fetch = opener.return_value.open
-            fetch.return_value = github_reply()
+            fetch.return_value = github_reply(assets=[github_zip()])
             server = self.serve()
             url = f"http://127.0.0.1:{server.server_port}"
             with sync_playwright() as playwright:
@@ -246,11 +310,27 @@ class UpdateConsentTest(unittest.TestCase):
                 page.locator("#update-notice").wait_for()
                 self.assertEqual(page.locator("#update-release").get_attribute("href"), RELEASE["url"])
                 self.assertIn(RELEASE["version"], page.locator("#update-message").inner_text())
+                install = page.locator("#update-install")
+                self.assertTrue(install.is_hidden())
+                self.assertIsNone(install.get_attribute("href"))
+                page.evaluate("() => { window.whfmDesktop=true; renderUpdates(); }")
+                self.assertTrue(install.is_hidden())  # desktop attached to somebody else's service
+                page.evaluate("() => { window.whfmCanUpdate=true; renderUpdates(); }")
+                self.assertTrue(install.is_visible())
+                self.assertEqual(install.get_attribute("href"), "/desktop/update")
+                self.assertTrue(page.locator("#update-size").text_content())
+                page.evaluate("() => { delete updateState.release.download_size; renderUpdates(); }")
+                self.assertTrue(install.is_hidden())
+                self.assertIsNone(install.get_attribute("href"))
+                self.assertEqual(page.locator("#update-release").get_attribute("href"), RELEASE["url"])
+                page.evaluate("n => { updateState.release.download_size=n; renderUpdates(); }", github_zip()["size"])
                 fetch.assert_called_once()
                 self.assertEqual(fetch.call_args.args[0].full_url, LATEST_URL)
                 page.locator("#update-settings input").uncheck()
                 page.locator("#update-notice").wait_for(state="hidden")
                 page.wait_for_function("updateState?.preference === false && wantedUpdateChoice === undefined")
                 self.assertIsNone(page.locator("#update-release").get_attribute("href"))
+                self.assertTrue(install.is_hidden())
+                self.assertIsNone(install.get_attribute("href"))
                 fetch.assert_called_once()
                 browser.close()

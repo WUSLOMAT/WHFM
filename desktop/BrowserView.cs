@@ -11,6 +11,7 @@ using Microsoft.Web.WebView2.WinForms;
 namespace Whfm {
     internal sealed class BrowserView {
         WebView2 view;
+        internal event Action UpdateRequested;
         readonly HashSet<CoreWebView2DownloadOperation> downloads = new HashSet<CoreWebView2DownloadOperation>();
 
         internal async Task Load(Form owner, string address, string state, Action<string> failure, CancellationToken cancel) {
@@ -30,10 +31,18 @@ namespace Whfm {
             core.Settings.IsGeneralAutofillEnabled = false;
             core.Settings.AreDevToolsEnabled = false;
             await core.AddScriptToExecuteOnDocumentCreatedAsync("window.whfmDesktop = true");
+            if (UpdateRequested != null)
+                await core.AddScriptToExecuteOnDocumentCreatedAsync("window.whfmCanUpdate = true");
             cancel.ThrowIfCancellationRequested();
             core.PermissionRequested += (s, e) => e.State = CoreWebView2PermissionState.Deny;
             core.WindowCloseRequested += (s, e) => owner.Close();
             core.NavigationStarting += (s, e) => {
+                if (e.Uri == address + "desktop/update") {
+                    e.Cancel = true;
+                    if (e.IsUserInitiated && Local(core.Source, origin) && UpdateRequested != null)
+                        owner.BeginInvoke(new Action(() => UpdateRequested?.Invoke()));
+                    return;
+                }
                 if (Local(e.Uri, origin)) return;
                 e.Cancel = true;
                 if (e.IsUserInitiated) External(e.Uri);

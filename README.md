@@ -1,6 +1,6 @@
 # Wuslo's Halo File Manager (WHFM)
 
-**0.31.8 · Windows x64 · macOS browser preview** · [Deutsch](#schnellstart) · [What's new](CHANGELOG.md)
+**0.31.9 · Windows x64 · macOS browser preview** · [Deutsch](#schnellstart) · [What's new](CHANGELOG.md)
 
 [Download WHFM](https://github.com/WUSLOMAT/WHFM/releases/latest) · Choose the versioned **WHFM ZIP** under Assets. Extract the whole ZIP into a new folder. On Windows, open **WHFM.exe**.
 
@@ -15,6 +15,8 @@ Created by **Wuslomat (Wuslo)** · [Privacy and sharing](PRIVACY.md) · [Credits
 ![Example library with made-up maps, version groups and ratings](docs/library.png)
 
 ## Start on Windows
+
+**Upgrading from 0.31.8 or earlier?** Download this version manually once. Starting with 0.31.9, the desktop window can offer direct installation of future updates if it started its own service. Windows may show **Unknown publisher** because WHFM.exe is unsigned. Verify the source and check the ZIP against the SHA-256 on the release page. Cancel if you are unsure.
 
 1. If you received the app in a ZIP, extract the entire folder first.
 2. Double-click **WHFM.exe** to open the desktop window. If Windows shows a warning, check who supplied the program before running it.
@@ -62,13 +64,15 @@ Online creator lookup is optional. It sends creators' Xbox IDs to PlayerDB when 
 
 ## Schnellstart
 
+**Wechsel von 0.31.8 oder älter** · Lade diese Version einmal von Hand herunter. Ab 0.31.9 kann das Windows-Fenster künftige Updates direkt installieren, wenn es den Dienst selbst gestartet hat. Windows kann beim Neustart **Unbekannter Herausgeber** anzeigen, weil WHFM.exe unsigniert ist. Prüfe die Quelle und vergleiche die SHA-256-Prüfsumme der ZIP mit der Angabe auf der Release-Seite. Brich bei Zweifeln ab.
+
 Lade im [GitHub-Release](https://github.com/WUSLOMAT/WHFM/releases/latest) unter **Assets** die WHFM-ZIP mit Versionsnummer herunter und entpacke sie vollständig in einen neuen Ordner.
 
 **Mac-Testfassung** · Du brauchst Python ab 3.12. Verwende nur künstliche Testdaten. macOS kann den unsignierten Starter **start.command** nach dem Download blockieren. Kann Apple die Datei nicht prüfen, wähle **Fertig** und lies zuerst die [Mac-Anleitung](docs/macos.md#deutsch). Der Starter fragt vor der Einrichtung von Pillow nach.
 
 Unter **Online-Galerie → Von GitHub laden** kannst du Pakete und einzelne Dateien ansehen. Mit **Herunterladen und prüfen** öffnest du die Vorschau. Erst nach Bestätigung übernimmt WHFM die Auswahl. **Einstellungen → Updates → Nach Paket-Updates suchen** prüft empfangene Pakete auf neue Ausgaben. Für einzeln importierte Karten gibt es keinen Pakethinweis.
 
-Beim ersten Start kannst du entscheiden, ob WHFM auf GitHub nach Programm-Updates suchen soll. Du kannst diese Wahl unter **Einstellungen → Updates** ändern. Der Hinweis öffnet die Downloadseite. Entpacke die neue Version in einen eigenen Ordner.
+Beim ersten Start kannst du entscheiden, ob WHFM auf GitHub nach Programm-Updates suchen soll. Du kannst diese Wahl unter **Einstellungen → Updates** ändern. Im Windows-Fenster kannst du mit **Update laden und installieren** ein Update in einem neuen Ordner neben der laufenden Version einrichten. Bestätige den Download, speichere offene Änderungen und wähle **Jetzt neu starten** oder **Später**. Die alte Version und ihre Verknüpfungen bleiben erhalten. Im Browser, auf dem Mac oder bei einem bereits separat laufenden Dienst verwendest du **Release auf GitHub öffnen** und entpackst die ZIP selbst.
 
 **Sichere vor einem Versionswechsel die gesamte Bibliothek einschließlich versteckter Arbeitsordner.** Meldet WHFM ungeklärte Bilder, verwende für diese Bibliothek weiter 0.31.6 oder neuer. Ältere Versionen können Schutzvermerke oder unvollständige Importprotokolle übersehen und diese Bilder beim Neuaufbau oder Löschen von Einträgen entfernen.
 
@@ -106,9 +110,9 @@ Choose **Online gallery → Load from GitHub** to browse the available packs and
 
 ## Program updates
 
-WHFM links to newer published releases of [WUSLOMAT/WHFM](https://github.com/WUSLOMAT/WHFM/releases). Drafts and pre-releases are excluded. Download the ZIP yourself and extract it into a new folder. WHFM never installs an update automatically.
+WHFM links to newer published releases of [WUSLOMAT/WHFM](https://github.com/WUSLOMAT/WHFM/releases). Drafts and pre-releases are excluded. In the Windows app, choose **Download and install update** when available. Confirm the download and choose **Restart now** or **Later**. WHFM installs into a separate folder. Existing shortcuts still open the previous version. See the [Windows update guide](desktop/README.md#updating-the-portable-windows-app).
 
-The first launch offers a choice. With update checks enabled, WHFM checks the public GitHub releases API on startup and once a day while it is running. It sends a request for the program’s release metadata. To download a new version, open the GitHub release from the notice. **Settings → Updates** has independent controls for program releases and pack updates when their sources are configured. The [gallery format](docs/guide.md#online-gallery) describes the optional catalog.
+The first launch offers a choice. With update checks enabled, WHFM checks the public GitHub releases API on startup and once a day while it is running. It sends a request for the program’s release metadata. For manual installation, open the GitHub release from the notice and extract the ZIP into a new folder. **Settings → Updates** has independent controls for program releases and pack updates when their sources are configured. The [gallery format](docs/guide.md#online-gallery) describes the optional catalog.
 
 ## Build the shared ZIP on Windows
 

@@ -516,6 +516,7 @@
   "program_updates_hint": "Ist die Prüfung eingeschaltet, fragt WHFM beim Start und danach regelmäßig bei GitHub nach neuen Versionen. Du entscheidest, wann du eine Version öffnest und herunterlädst.",
   "updates_offline": "Nicht nach Updates suchen",
   "updates_enable": "Update-Hinweise einschalten",
+  "updates_install": "Update laden und installieren",
   "updates_open_release": "Release auf GitHub öffnen",
   "updates_available": "WHFM {version} ist verfügbar.",
   "updates_status_waiting": "Update-Prüfung steht aus…",

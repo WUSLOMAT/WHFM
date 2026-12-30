@@ -17,6 +17,7 @@ RELEASE_REPOSITORY = "WUSLOMAT/WHFM"
 CHECK_INTERVAL = 24 * 60 * 60
 RETRY_INTERVAL = 60 * 60
 MAX_RESPONSE = 512 * 1024
+MAX_DOWNLOAD = 256 * 1024 ** 2
 VERSION_TAG = re.compile(r"v?(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})")
 
 # A worker may lose consent between preparing the request and a connection or redirect.
@@ -35,6 +36,24 @@ class NoRedirects(HTTPRedirectHandler):
 def version_parts(tag):
     match = VERSION_TAG.fullmatch(tag) if isinstance(tag, str) else None
     return tuple(map(int, match.groups())) if match else None
+
+
+def program_zip_size(repository, tag, assets):
+    """Offer the size only. The desktop launcher rechecks the release before downloading."""
+    if not isinstance(assets, list):
+        return None
+    name = f"WHFM-{tag.removeprefix('v')}.zip"
+    matches = [item for item in assets if isinstance(item, dict) and item.get("name") == name]
+    if len(matches) != 1:
+        return None
+    asset = matches[0]
+    url = f"https://github.com/{repository}/releases/download/{tag}/{name}"
+    size, digest = asset.get("size"), asset.get("digest")
+    if (asset.get("state") != "uploaded" or asset.get("browser_download_url") != url
+            or type(size) is not int or not 0 < size <= MAX_DOWNLOAD
+            or not isinstance(digest, str) or not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", digest)):
+        return None
+    return size
 
 
 def latest_release(repository):
@@ -60,7 +79,11 @@ def latest_release(repository):
         raise ValueError("Invalid release version")
     if version <= version_parts(__version__):
         return None
-    return {"version": tag.removeprefix("v"), "url": f"https://github.com/{repository}/releases/tag/{tag}"}
+    result = {"version": tag.removeprefix("v"), "url": f"https://github.com/{repository}/releases/tag/{tag}"}
+    size = program_zip_size(repository, tag, release.get("assets"))
+    if size is not None:
+        result["download_size"] = size
+    return result
 
 
 class UpdateCheck:

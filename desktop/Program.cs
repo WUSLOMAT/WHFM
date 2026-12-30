@@ -20,6 +20,12 @@ namespace Whfm {
                                             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WHFM");
         internal int Port = 5179;
         internal bool Browser;
+        internal string QuotedState {
+            get {
+                string path = State.TrimEnd('\\');
+                return "\"" + path + new string('\\', 2 * (State.Length - path.Length)) + "\"";
+            }
+        }
         internal static bool German => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "de";
         internal static string Text(string en, string de) => German ? de : en;
 
@@ -96,11 +102,8 @@ namespace Whfm {
             if (!File.Exists(python) || !File.Exists(Path.Combine(config.Root, "whfm", "__main__.py")))
                 throw new FileNotFoundException(Config.Text("Extract the entire WHFM ZIP before starting.",
                                                           "Entpacke das gesamte WHFM-ZIP vor dem Start."));
-            // Double the trailing backslashes of a quoted Windows directory argument.
-            string dir = config.State.TrimEnd('\\');
-            dir += new string('\\', 2 * (config.State.Length - dir.Length));
             var start = new ProcessStartInfo(python,
-                "-B -m whfm --desktop --no-browser --port " + config.Port + " --state-dir \"" + dir + "\"") {
+                "-B -m whfm --desktop --no-browser --port " + config.Port + " --state-dir " + config.QuotedState) {
                 WorkingDirectory = config.Root, UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
                 StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8

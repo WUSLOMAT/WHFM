@@ -9,6 +9,7 @@ using Microsoft.Win32;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using System.Web.Script.Serialization;
 using Microsoft.Web.WebView2.WinForms;
 
 internal static class DesktopProbe {
@@ -103,6 +104,10 @@ internal static class DesktopProbe {
                         await (Task)Call(second, "Stop");
                     }
                     var browser = Make("BrowserView");
+                    int updateClicks = 0;
+                    Action capture = () => updateClicks++;
+                    browser.GetType().GetEvent("UpdateRequested", Internal).GetAddMethod(true)
+                        .Invoke(browser, new object[]{capture});
                     string failure = null;
                     Action<string> problem = message => failure = message;
                     await (Task)Call(browser, "Load", form, url, folder, problem, CancellationToken.None);
@@ -117,6 +122,20 @@ internal static class DesktopProbe {
                     Check(ready && !form.Visible && core.Source == url, "Local WebView2 with two synthetic maps");
                     Check(!core.Settings.AreHostObjectsAllowed && !core.Settings.IsWebMessageEnabled, "Host access disabled");
                     Check(await core.ExecuteScriptAsync("window.whfmDesktop === true") == "true", "Native download tracking enabled");
+                    Check(await core.ExecuteScriptAsync("window.whfmCanUpdate === true") == "true", "Update capability");
+                    await core.ExecuteScriptAsync("updateState = {configured:true,preference:true,status:'available'," +
+                        "release:{version:'0.40.1',download_size:21900000,url:'https://github.com/WUSLOMAT/WHFM/releases/tag/v0.40.1'}};renderUpdates()");
+                    string point = await core.ExecuteScriptAsync("(() => {const a=document.querySelector('#update-install');" +
+                        "a.scrollIntoView({block:'center'});const r=a.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2,r.width,r.height]})()");
+                    var coordinates = new JavaScriptSerializer().Deserialize<double[]>(point);
+                    Check(coordinates[2]>0 && coordinates[3]>0, "Program update action is visible");
+                    // A hidden surface has no physical mouse. Dispatch one user gesture in this test only.
+                    await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate",
+                        "{\"expression\":\"document.querySelector('#update-install').click()\",\"userGesture\":true}");
+                    for (int i=0; i<40 && updateClicks==0; ++i) await Task.Delay(50);
+                    Check(updateClicks==1 && core.Source==url && !form.Visible, "One update click, no navigation");
+                    await core.ExecuteScriptAsync("updateState = {configured:true,preference:false,status:'offline'};renderUpdates()");
+                    Check(await core.ExecuteScriptAsync("document.querySelector('#update-install').hidden")=="true", "Hidden after opt-out");
                     Check(!await (Task<bool>)Call(browser, "NeedsConfirmation"), "Idle close");
                     await core.ExecuteScriptAsync("uploads.queue.push({})");
                     Check(await (Task<string>)Call(browser, "Status") == "pending", "Pending screen capture");

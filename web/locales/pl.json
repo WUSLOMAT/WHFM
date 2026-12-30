@@ -511,6 +511,7 @@
   "program_updates_hint": "Gdy ta opcja jest włączona, WHFM sprawdza dostępność nowych wersji na GitHubie przy uruchomieniu i co pewien czas podczas pracy. Ty decydujesz, kiedy otworzyć i pobrać daną wersję.",
   "updates_offline": "Nie sprawdzaj aktualizacji",
   "updates_enable": "Włącz powiadomienia o aktualizacjach",
+  "updates_install": "Pobierz i zainstaluj aktualizację",
   "updates_open_release": "Otwórz wydanie na GitHubie",
   "updates_available": "WHFM {version} jest dostępny.",
   "updates_status_waiting": "Oczekiwanie na sprawdzenie aktualizacji…",

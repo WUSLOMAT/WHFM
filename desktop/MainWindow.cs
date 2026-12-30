@@ -52,6 +52,9 @@ namespace Whfm {
         Task startup;
         readonly CancellationTokenSource cancel = new CancellationTokenSource();
         bool stopping, canExit, checking, cancelClose;
+        UpdateDialog updateDialog;
+        PreparedUpdate installed;
+        bool restartRequested;
         internal event Action<bool> ClosingChanged;
         internal int ExitCode { get; private set; }
 
@@ -126,6 +129,7 @@ namespace Whfm {
                 if (!config.Browser) {
                     try {
                         browser = new BrowserView();
+                        if (service.Owned) browser.UpdateRequested += OfferUpdate;
                         var load = browser.Load(this, service.Address, config.State, WebError, cancel.Token);
                         if (await Task.WhenAny(load, Task.Delay(30000, cancel.Token)) != load) {
                             cancel.Cancel();
@@ -158,6 +162,7 @@ namespace Whfm {
             Post(() => {
                 if (stopping) return;
                 ExitCode = 1;
+                updateDialog?.Close();
                 if (browser?.Loaded == true && !panel.Visible) {
                     _ = browser.Disconnected();
                     var banner = new Label {Dock = DockStyle.Top, AutoSize = false, Height = 62,
@@ -229,17 +234,54 @@ namespace Whfm {
             Process.Start(new ProcessStartInfo(uri) {UseShellExecute = true})?.Dispose();
         }
 
+        void OfferUpdate() {
+            if (IsDisposed || checking || stopping || ExitCode != 0 || !service.Owned ||
+                updateDialog != null || browser?.Loaded != true || panel.Visible) return;
+            bool restart;
+            try {
+                using (var dialog = new UpdateDialog(config, service.Address, installed)) {
+                    updateDialog = dialog;
+                    restart = dialog.ShowDialog(this) == DialogResult.OK;
+                    installed = dialog.Installed;
+                }
+            } finally { updateDialog = null; }
+            if (restart && installed != null && !stopping && !checking && ExitCode == 0) {
+                restartRequested = true;
+                Close();
+            }
+        }
+
         async void ClosingWindow(object sender, FormClosingEventArgs e) {
             if (canExit) return;
             e.Cancel = true;
             if (stopping) return;
+            if (updateDialog != null) { updateDialog.Close(); return; }
             if (checking) {
                 cancelClose = true;
                 return;
             }
+            var next = restartRequested ? installed : null;
+            restartRequested = false;  // A cancelled or failed close must never restart on a later close.
+            if (next != null && (!service.Owned || ExitCode != 0 || browser?.Loaded != true)) return;
             cancelClose = false;
             checking = true;
             try {
+                if (next != null) {
+                    try {
+                        await Task.Run(() => {
+                            next.Release.CheckChoice(service.Address, cancel.Token);
+                            next.CheckFolder(next.Folder, cancel.Token);
+                        });
+                    } catch (Exception ex) {
+                        if (!cancelClose) MessageBox.Show(this, Config.Text(
+                            "WHFM will stay open. Check the update folder before restarting.",
+                            "WHFM bleibt geöffnet. Prüfe den Updateordner vor dem Neustart.")
+                            + Environment.NewLine + next.Folder + Environment.NewLine + ex.Message,
+                            "WHFM", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+                    if (cancelClose || ExitCode != 0) return;
+                }
                 if (browser?.Loaded == true) {
                     string status = await browser.Status();
                     if (status == "pending" && ExitCode == 0) {
@@ -260,12 +302,20 @@ namespace Whfm {
                             MessageBoxButtons.OK, MessageBoxIcon.Warning);
                         return;
                     }
+                    if (next != null && status != "ready") {
+                        MessageBox.Show(this, Config.Text(
+                            "Save open edits and finish your downloads before restarting. The new copy is ready in ",
+                            "Speichere offene Änderungen und warte auf die Downloads. Die neue Version liegt in ")
+                            + next.Folder, "WHFM", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        return;
+                    }
                     if (status != "ready" && MessageBox.Show(this, Config.Text(
                         "Some changes or downloads may be unfinished. Close and discard any unsaved changes?",
                         "Änderungen oder Downloads sind möglicherweise noch offen. Schließen und ungespeicherte Änderungen verwerfen?"),
                         "WHFM", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
                     if (cancelClose) return;
                 }
+                if (next != null && (ExitCode != 0 || !service.Owned || cancelClose)) return;
                 stopping = true;
                 ClosingChanged?.Invoke(true);
                 cancel.Cancel();
@@ -273,6 +323,21 @@ namespace Whfm {
                 await Task.Yield();
                 if (startup != null) await startup;
                 await service.Stop();
+                if (next != null && ExitCode == 0 && service.Owned) {
+                    try {
+                        var start = await Task.Run(() => next.Restart(config));
+                        using (var child = Process.Start(start)) {
+                            if (child == null) throw new InvalidOperationException();
+                        }
+                    } catch (Exception ex) {
+                        ExitCode = 1;
+                        MessageBox.Show(this, Config.Text(
+                            "The new version could not start. Your previous version remains available.",
+                            "Die neue Version konnte nicht starten. Deine bisherige Version bleibt verfügbar.")
+                            + Environment.NewLine + next.Folder + Environment.NewLine + ex.Message,
+                            "WHFM", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }
+                }
                 canExit = true;
                 Close();
             } catch (Exception ex) {

@@ -95,6 +95,7 @@
   "program_updates_hint": "Når dette er slått på, ser WHFM etter nye versjoner på GitHub ved oppstart og med jevne mellomrom mens programmet kjører. Du velger når du vil åpne og laste ned en versjon.",
   "updates_offline": "Ikke se etter oppdateringer",
   "updates_enable": "Slå på oppdateringsvarsler",
+  "updates_install": "Last ned og installer oppdateringen",
   "updates_open_release": "Åpne versjonen på GitHub",
   "updates_available": "WHFM {version} er tilgjengelig.",
   "updates_status_waiting": "Venter på oppdateringssjekken …",

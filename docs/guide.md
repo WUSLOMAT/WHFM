@@ -4,9 +4,13 @@
 
 ## Get a new version
 
+When moving from 0.31.8 or earlier, download 0.31.9 manually. The direct update option is available for future releases from 0.31.9 onward. Windows may display **Unknown publisher** because WHFM.exe is unsigned. Only continue if you have checked the source and trust the download. If you cancel the Windows prompt after the old program has closed, start the previous version from its own folder.
+
 WHFM can check the public [WUSLOMAT/WHFM releases](https://github.com/WUSLOMAT/WHFM/releases) after you opt in. You can change this under **Settings → Updates**. On a successful check WHFM waits a day before checking again while it stays open. If a check fails it retries after an hour. It sends a request for the latest release metadata without sending your library, player IDs or account credentials. GitHub receives the request from your network. The release page opens only when you follow the link.
 
-Download the **WHFM** ZIP listed under **Assets** for the selected release. GitHub’s automatically generated source archives need additional setup. Close the old version and extract the new one into its own folder. The Windows runtime is included. For the Mac test version, follow the [setup instructions](macos.md) and use only synthetic data.
+In a Windows desktop window that started its own service, **Download and install update** opens a confirmation with version, size and folder. After installation, save your work before choosing **Restart now**. **Later** leaves the verified files in a new folder next to the current copy. Open the new executable there if you postpone the restart. See [Windows updates](../desktop/README.md#updating-the-portable-windows-app).
+
+For a manual update, download the **WHFM** ZIP listed under **Assets** for the selected release. GitHub’s automatically generated source archives need additional setup. Close the old version and extract the new one into its own folder. The Windows runtime is included. For the Mac test version, follow the [setup instructions](macos.md) and use only synthetic data.
 
 ## Open WHFM on Windows
 

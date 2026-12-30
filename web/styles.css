@@ -2155,6 +2155,19 @@ button.version-point {
   white-space:normal;
   text-align:left
 }
+#update-notice #update-install {
+  display:grid;
+  gap:3px;
+  justify-items:start;
+  max-width:100%;
+  padding:9px 12px;
+  line-height:1.26;
+  text-decoration:none
+}
+#update-size {
+  font-size:13px;
+  font-weight:400
+}
 .update-notice .button {
   max-width:100%;
   white-space:normal

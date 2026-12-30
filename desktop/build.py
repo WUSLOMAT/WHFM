@@ -13,7 +13,8 @@ SDK = ("https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.4443.3
        "microsoft.web.webview2.1.0.4443.33.nupkg",
        "a570cb0767db31c525040c4f889aa32cedbd71ff92d5fc2e0e98b85f9530d44b")
 MANAGED = ("Microsoft.Web.WebView2.WinForms.dll", "Microsoft.Web.WebView2.Core.dll")
-REFERENCES = ("mscorlib", "System", "System.Core", "System.Drawing", "System.Windows.Forms", "System.Web.Extensions")
+REFERENCES = ("mscorlib", "System", "System.Core", "System.Drawing", "System.Windows.Forms",
+              "System.Web.Extensions", "System.IO.Compression")
 OUTPUTS = {"WHFM.exe", "WHFM.exe.config", "licenses/WebView2-LICENSE.txt", "licenses/WebView2-NOTICE.txt",
            *("runtime/desktop/" + name for name in (*MANAGED, "WebView2Loader.dll"))}
 
@@ -54,7 +55,8 @@ def build(download, version):
                         "/langversion:7.3", "/deterministic+", "/optimize+", "/codepage:65001",
                         f"/win32manifest:{HERE / 'WHFM.manifest'}", f"/win32icon:{HERE / 'WHFM.ico'}", "/out:WHFM.exe",
                         *[f"/r:{refs / name}.dll" for name in REFERENCES], *[f"/r:{name}" for name in MANAGED],
-                        "Version.cs", *[str(HERE / name) for name in ("Program.cs", "MainWindow.cs", "BrowserView.cs")]],
+                        "Version.cs", *[str(HERE / name) for name in (
+                            "Program.cs", "MainWindow.cs", "BrowserView.cs", "ProgramUpdate.cs", "UpdateDialog.cs")]],
                        cwd=folder, check=True)
         files["WHFM.exe"] = (folder / "WHFM.exe").read_bytes()
     if set(files) != OUTPUTS or not all(files.values()):

@@ -516,6 +516,7 @@
   "program_updates_hint": "Si cette option est activée, WHFM recherche de nouvelles versions sur GitHub au démarrage, puis régulièrement tant que l’application est ouverte. Vous choisissez quand ouvrir et télécharger une version.",
   "updates_offline": "Ne pas rechercher les mises à jour",
   "updates_enable": "Activer les notifications de mise à jour",
+  "updates_install": "Télécharger et installer la mise à jour",
   "updates_open_release": "Ouvrir la version sur GitHub",
   "updates_available": "WHFM {version} est disponible.",
   "updates_status_waiting": "Vérification des mises à jour en attente…",

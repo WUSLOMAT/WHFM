@@ -516,6 +516,7 @@
   "program_updates_hint": "Com a verificação ativada, o WHFM consulta o GitHub ao iniciar e periodicamente enquanto está em execução. Você decide quando abrir e baixar uma versão.",
   "updates_offline": "Não verificar atualizações",
   "updates_enable": "Ativar avisos de atualização",
+  "updates_install": "Baixar e instalar a atualização",
   "updates_open_release": "Abrir versão no GitHub",
   "updates_available": "O WHFM {version} está disponível.",
   "updates_status_waiting": "Aguardando a verificação de atualizações…",

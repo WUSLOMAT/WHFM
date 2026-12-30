@@ -516,6 +516,7 @@
   "program_updates_hint": "When enabled, WHFM checks GitHub for new versions at startup and periodically while it is running. You choose when to open a release and download it.",
   "updates_offline": "Don’t check for updates",
   "updates_enable": "Enable update checks",
+  "updates_install": "Download and install update",
   "updates_open_release": "Open release on GitHub",
   "updates_available": "WHFM {version} is available.",
   "updates_status_waiting": "Waiting for the update check…",

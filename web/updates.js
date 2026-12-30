@@ -65,6 +65,15 @@ function renderUpdates() {
   if (release) link.href = release.url;
   else link.removeAttribute("href");
   const pending = pendingPreferences.get(false);
+  const install = $("#update-install");
+  const size = release?.download_size;
+  const available = window.whfmDesktop === true && window.whfmCanUpdate === true &&
+    !pending && wantedUpdateChoice === undefined && !desktopOffline &&
+    Number.isSafeInteger(size) && size > 0 && size <= 256 * 1024 * 1024;
+  install.hidden = !available;
+  if (available) install.href = "/desktop/update";
+  else install.removeAttribute("href");
+  $("#update-size").textContent = available ? packageSize(size) : "";
   const statusNode = $("#update-status");
   const statusText = pending ? t(pending.phase === "unknown" ? "update_unconfirmed" : "updates_status_waiting")
     : configured ? message || t(`updates_status_${status}`) : "";
