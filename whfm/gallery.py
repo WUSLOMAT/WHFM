@@ -120,12 +120,13 @@ class Gallery:
         finally:
             updates.request_allowed.reset(context)
 
-    def visit(self, generation=None):
+    def visit(self, generation=None, *, pack_updates=None):
         with self.lock:
             if generation is None:
                 generation = self.generation
             self.visits += 1
             visit = self.visits
+            ticket = pack_updates.begin_manual_check() if pack_updates else None
         with self.active_request(generation):
             items = fetch_catalog(self.repository)
         by_id = {item["id"]: item for item in items}
@@ -133,6 +134,8 @@ class Gallery:
             if generation != self.generation:
                 raise LibraryError("library_changed")
             if visit < self.latest_visit and self.items != by_id:
+                raise LibraryError("gallery_changed")
+            if ticket is not None and not pack_updates.finish_check(ticket, items):
                 raise LibraryError("gallery_changed")
             self.latest_visit = max(self.latest_visit, visit)
             if self.session is None or self.items != by_id:

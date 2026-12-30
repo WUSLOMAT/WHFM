@@ -842,7 +842,7 @@ class Handler(BaseHTTPRequestHandler):
                         if body["archive"] != str(self.server.library.archive):
                             raise LibraryError("library_changed")
                         generation = self.server.gallery.generation
-                    return self.respond(self.server.gallery.visit(generation))
+                    return self.respond(self.server.gallery.visit(generation, pack_updates=self.server.pack_updates))
                 if not isinstance(body.get("session"), str) or not body["session"]:
                     raise LibraryError("invalid_request")
                 updates_list = self.server.pack_updates.snapshot()["release"]

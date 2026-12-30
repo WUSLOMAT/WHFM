@@ -54,14 +54,36 @@ function localPackCard(pack) {
 function galleryCard(item) {
   const type = t({map:"map_variant", gametype:"game_type", film:"film", pack:"pack_single"}[item.kind]);
   const games = item.games.map(gameLabel).join(" · ");
-  const info = [type, games, t("pack_version", {version:item.version}), packageSize(item.size)].filter(Boolean);
-  return `<article class="pack-card">
-    ${item.thumbnail ? `<img loading="lazy" alt="" src="/api/gallery/image/${encodeURIComponent(item.id)}?revision=${encodeURIComponent(item.sha256)}&session=${encodeURIComponent(gallerySession)}">` : ""}
-    <span class="muted">${escapeHTML(info.join(" · "))}</span>
-    <h2><bdi>${escapeHTML(item.name)}</bdi></h2>
-    ${item.description ? `<p>${escapeHTML(item.description)}</p>` : ""}
-    <button class="button primary small" type="button" data-gallery-item="${escapeHTML(item.id)}">${escapeHTML(t("gallery_preview"))}</button>
+  const version = t("pack_version", {version:item.version});
+  const label = [type, games.toLocaleUpperCase(lang)].filter(Boolean).join(" • ");
+  const hue = state.settings.tile_colors === "uniform" ? 100 : parseInt(item.sha256.slice(0, 2), 16) % 100 + 60;
+  const description = item.description.startsWith(games + " · ") ? item.description.slice(games.length + 3) : item.description;
+  const name = escapeHTML(item.name);
+  return `<article class="card gallery-card">
+    <div class="card-visual" style="--hue:${hue}">
+      ${item.thumbnail ? `<img loading="lazy" alt="" src="/api/gallery/image/${encodeURIComponent(item.id)}?revision=${encodeURIComponent(item.sha256)}&session=${encodeURIComponent(gallerySession)}">` : ""}
+    </div>
+    <div class="card-body">
+      <div class="card-kind-line"><span class="card-kind" title="${escapeHTML(label)}">${escapeHTML(label)}</span></div>
+      <h3><button type="button" class="gallery-info" data-gallery-info="${escapeHTML(item.id)}" aria-haspopup="dialog" aria-label="${escapeHTML(t("detail_level"))} · ${name}"><bdi>${name}</bdi><span aria-hidden="true">ⓘ</span></button></h3>
+      ${description ? `<p title="${escapeHTML(item.description)}">${escapeHTML(description)}</p>` : ""}
+      <div class="gallery-actions">
+        <div class="card-meta"><span>${escapeHTML(version)}</span><span>${escapeHTML(packageSize(item.size))}</span></div>
+        <button class="button secondary small" type="button" data-gallery-item="${escapeHTML(item.id)}" aria-label="${escapeHTML(t("gallery_preview"))} · ${name}">${escapeHTML(t("gallery_preview"))}</button>
+      </div>
+    </div>
   </article>`;
+}
+
+function showGalleryInfo(identifier) {
+  const item = galleryItems?.find(entry => entry.id === identifier);
+  if (!item || packView !== "gallery") return;
+  const type = t({map:"map_variant", gametype:"game_type", film:"film", pack:"pack_single"}[item.kind]);
+  $("#gallery-info-title").textContent = item.name;
+  $("#gallery-info-type").textContent = [type, ...item.games.map(gameLabel)].join(" · ");
+  $("#gallery-info-description").textContent = item.description;
+  $("#gallery-info-size").textContent = t("pack_version", {version:item.version}) + " · " + packageSize(item.size);
+  openWindow($("#gallery-info-dialog"));
 }
 
 function setPackFilter(select, options) {
@@ -97,6 +119,11 @@ function renderPackList() {
     return names.join(" ").toLocaleLowerCase(lang).includes(query);
   });
   const list = $("#pack-list");
+  list.classList.toggle("grid", online);
+  for (const button of $$("#pack-type-bar button"))
+    button.setAttribute("aria-pressed", String(button.dataset.packType === type));
+  $("#pack-results").hidden = !items.length || !matches.length || Boolean(online && (galleryBusy || galleryError));
+  $("#pack-result-count").textContent = counted("results", matches.length);
   const cards = matches.map(online ? galleryCard : localPackCard).join("");
   if (list.packContent !== cards) {
     const open = $$("details[open]", list).map(el => [el.closest("article").dataset.localPack, el.dataset.edition]);
@@ -149,9 +176,29 @@ function renderPackView() {
   $("#pack-filters").hidden = !items.length;
   const filters = online ? [["pack", "packs"], ["map", "map_variants"], ["gametype", "game_types"], ["film", "films"]]
     : [["owned", "pack_owned"], ["received", "pack_received"]];
-  setPackFilter($("#pack-filter"), [["all", "game_all"], ...filters].map(([key, label]) => [key, t(label)]));
+  const filterLabel = online ? t("gallery_type") : t("packs");
+  $("#pack-filter").setAttribute("aria-label", filterLabel);
+  $("#pack-type-bar").setAttribute("aria-label", filterLabel);
+  setPackFilter($("#pack-filter"), [["all", online ? "gallery_all_types" : "game_all"], ...filters].map(([key, label]) => [key, t(label)]));
+  const bar = $("#pack-type-bar");
+  const options = [...$("#pack-filter").options];
+  const signature = JSON.stringify(options.map(option => [option.value, option.text]));
+  if (bar.dataset.options !== signature) {
+    bar.replaceChildren(...options.map(option => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.packType = option.value;
+      button.textContent = option.value === "all" ? t("game_all") : option.text;
+      button.onclick = () => {
+        $("#pack-filter").value = option.value;
+        renderPackList();
+      };
+      return button;
+    }));
+    bar.dataset.options = signature;
+  }
   const games = [...new Set(items.flatMap(item => online ? item.games : packGames(item)))].sort();
-  setPackFilter($("#pack-game"), [["all", t("game_all")], ...games.map(game => [game, gameLabel(game)])]);
+  setPackFilter($("#pack-game"), [["all", t("folder_all_games")], ...games.map(game => [game, gameLabel(game)])]);
   $("#pack-game").hidden = games.length < 2;
   renderPackList();
 }
@@ -332,8 +379,22 @@ function showPackSettings() {
   const pending = pendingPreferences.get(true);
   checkbox.indeterminate = pending?.phase === "unknown";
   const status = $("#pack-update-status");
-  const message = pending ? t(pending.phase === "unknown" ? "update_unconfirmed" : "updates_status_waiting")
-    : galleryState?.status === "unavailable" ? t("updates_status_unavailable") : "";
+  let key;
+  if (pending) key = pending.phase === "unknown" ? "update_unconfirmed" : "updates_status_waiting";
+  else if (galleryState?.preference !== true) key = "updates_status_offline";
+  else if (galleryState.status === "unavailable") key = "updates_status_unavailable";
+  else if (galleryState.status !== "available" && galleryState.status !== "current") key = "updates_status_waiting";
+  else {
+    // A nonempty catalog alone does not mean that an imported pack has an update.
+    const received = state?.packs?.filter(pack => !pack.owned) || [];
+    if (!received.length) key = "pack_updates_empty";
+    else {
+      const newer = galleryState.items?.some(item => item.kind === "pack" &&
+        received.some(pack => pack.source_id === item.id && pack.version < item.version));
+      key = newer ? "pack_updates_available" : "pack_updates_none";
+    }
+  }
+  const message = configured ? t(key) : "";
   if (status.textContent !== message) status.textContent = message;
 }
 
@@ -388,6 +449,12 @@ async function loadGallery() {
     if (!current()) return;
     galleryItems = result.items;
     gallerySession = result.session;
+    if (galleryState?.preference === true && !pendingPreferences.has(true)) {
+      // Discard the old comparison while the service confirms the catalog used for pack previews.
+      galleryState = {...galleryState, status:"waiting", items:[]};
+      showPackSettings();
+      await readGalleryStatus();
+    }
   } catch (error) {
     if (current()) {
       galleryError = ["gallery_invalid", "gallery_changed", "library_changed"].includes(error.code)
@@ -411,6 +478,29 @@ function previewGalleryItem(identifier) {
 }
 
 function bindPacks() {
+  // Match tab order to the visible controls and keep keyboard focus across breakpoints.
+  const row = $("#pack-filters"), search = $(".search", row), bar = $("#pack-type-bar"), select = $("#pack-filter");
+  const narrow = matchMedia("(max-width:760px)"), compact = matchMedia("(max-width:1150px)");
+  let lastTypeFocus = null;
+  document.addEventListener("focusin", event => {
+    lastTypeFocus = bar.contains(event.target) || event.target === select ? event.target : null;
+  });
+  document.addEventListener("pointerdown", () => { lastTypeFocus = null; });
+  const arrangeSearch = () => {
+    const active = document.activeElement;
+    if (narrow.matches) row.prepend(search);
+    else row.append(search);
+    if (active === $("#pack-search")) active.focus({preventScroll:true});
+  };
+  arrangeSearch();
+  narrow.addEventListener("change", arrangeSearch);
+  compact.addEventListener("change", () => {
+    if (!lastTypeFocus || !packView || row.hidden) return;
+    const active = document.activeElement;
+    if (active !== lastTypeFocus && active !== document.body) return;
+    const target = compact.matches ? select : $('[aria-pressed="true"]', bar);
+    target?.focus({preventScroll:true});
+  });
   for (const button of $$("[data-pack-view]")) button.onclick = () => openPackView(button.dataset.packView);
   $("#packs-button").disabled = false;
   for (const button of $$("[data-gallery-kind]")) button.onclick = () => openPackView("gallery", button.dataset.galleryKind);
@@ -420,6 +510,7 @@ function bindPacks() {
   $("#pack-list").onclick = event => {
     const button = event.target.closest("button");
     if (!button) return;
+    if (button.dataset.galleryInfo) return showGalleryInfo(button.dataset.galleryInfo);
     if (button.dataset.galleryItem) return previewGalleryItem(button.dataset.galleryItem);
     if (button.dataset.packEntry) return openDetail("entry:" + button.dataset.packEntry);
     const pack = state.packs.find(item => item.id === button.closest("article").dataset.localPack);

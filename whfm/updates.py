@@ -93,6 +93,7 @@ class UpdateCheck:
         self.lock = threading.Lock()
         self.preference = preference
         self.generation = 0
+        self.started = self.completed = 0
         self.disabling = False
         self.running = False
         self.next_check = 0
@@ -125,11 +126,36 @@ class UpdateCheck:
             return {"configured": self.repository is not None, "preference": self.preference,
                     "status": status, "release": self.release}
 
+    def begin_manual_check(self):
+        """Share an explicit gallery visit only with the current opt-in."""
+        with self.lock:
+            if self.preference is True and not self.disabling:
+                self.started += 1
+                return self.generation, self.started
+
+    def finish_check(self, ticket, release, *, failed=False):
+        """Ignore obsolete results. Reject a visit only if it contradicts a newer catalog."""
+        with self.lock:
+            generation, order = ticket
+            if generation != self.generation:
+                return True  # An explicit visit is still allowed, but cannot update the comparison.
+            if order <= self.completed:
+                return self.release == release
+            self.release = release
+            if failed:
+                self.status = "unavailable"
+            else:
+                self.completed = order
+                self.status = "available" if release else "current"
+            self.next_check = time.monotonic() + (RETRY_INTERVAL if failed else CHECK_INTERVAL)
+            return True
+
     def start_if_due(self):
         with self.lock:
             if not self.repository or self.preference is not True or self.disabling or self.running or time.monotonic() < self.next_check:
                 return
-            worker = threading.Thread(target=self.check, args=(self.generation,), daemon=True, name="whfm-update")
+            self.started += 1
+            worker = threading.Thread(target=self.check, args=(self.generation, self.started), daemon=True, name="whfm-update")
             self.running = True
             try:
                 worker.start()
@@ -138,27 +164,23 @@ class UpdateCheck:
                 self.next_check = time.monotonic() + RETRY_INTERVAL
                 self.status = "unavailable"
 
-    def check(self, generation):
+    def check(self, generation, order):
         def verify_consent():
             with self.lock:
-                if generation != self.generation or self.preference is not True:
+                if generation != self.generation or order <= self.completed or self.preference is not True:
                     raise OSError("Update check cancelled")
 
         context = request_allowed.set(verify_consent)
         try:
             with self.lock:
-                if generation != self.generation:
+                if generation != self.generation or order <= self.completed:
                     return
             try:
                 release = self.fetch(self.repository)
-                status = "available" if release else "current"
-                interval = CHECK_INTERVAL
             except (OSError, HTTPException, ValueError, RecursionError):
-                release, status, interval = None, "unavailable", RETRY_INTERVAL
-            with self.lock:
-                if generation == self.generation:
-                    self.release, self.status = release, status
-                    self.next_check = time.monotonic() + interval
+                self.finish_check((generation, order), None, failed=True)
+            else:
+                self.finish_check((generation, order), release)
         finally:
             request_allowed.reset(context)
             with self.lock:

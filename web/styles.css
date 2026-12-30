@@ -502,11 +502,12 @@ a {
   display:flex
 }
 /* The games take more lines when they do not fit; the overlapping lines between them vanish under the frame at its edges. */
-#game-filter {
+#game-filter,#pack-type-bar {
   flex-wrap:wrap;
   max-width:100%
 }
-#game-filter button {
+#game-filter button,#pack-type-bar button {
+  min-height:39px;
   margin:-1px 0 0 -1px;
   border-top:1px solid var(--line-strong);
   border-left:1px solid var(--line-strong)
@@ -2261,7 +2262,7 @@ dialog::backdrop {
   stroke-width:2.2;
   stroke-linecap:round
 }
-.detail-dialog>.close-dialog,.settings-dialog>.close-dialog {
+.detail-dialog>.close-dialog,.settings-dialog>.close-dialog,#gallery-info-dialog>.close-dialog {
   position:absolute;
   right:18px;
   top:18px;
@@ -2868,17 +2869,26 @@ label.setting-row {
   justify-content:space-between;
   flex-wrap:wrap
 }
-#packs-view .button,#packs-view select,#packs-view .search {
+#packs-view .button {
   min-width:0;
   max-width:100%;
   white-space:normal;
   height:auto;
   overflow-wrap:anywhere
 }
-#packs-view .search {
-  flex:1 1 240px
+#pack-filters select {
+  min-width:0;
+  max-width:100%;
+  text-overflow:ellipsis
 }
-#pack-list {
+#pack-filter {
+  display:none
+}
+#pack-results {
+  min-height:0;
+  padding:13px 0
+}
+#pack-list:not(.grid) {
   display:grid;
   gap:16px;
   grid-template-columns:repeat(auto-fill,minmax(min(345px,100%),1fr));
@@ -2896,12 +2906,100 @@ label.setting-row {
   font-size:20px;
   margin:4px 0 8px
 }
-.pack-card img {
+.gallery-card,.gallery-card .card-body {
+  display:flex;
+  flex-direction:column
+}
+.gallery-card .card-body {
+  flex:1;
+  min-width:0
+}
+.gallery-card .card-body p {
+  overflow-wrap:anywhere
+}
+.gallery-actions {
+  margin-top:auto
+}
+.gallery-actions .button {
   width:100%;
-  aspect-ratio:16/9;
-  object-fit:cover;
-  border-radius:8px;
-  margin-bottom:8px
+  margin-top:12px
+}
+.gallery-card .card-meta {
+  flex-wrap:wrap;
+  font-variant-numeric:tabular-nums
+}
+.gallery-card .card-meta span {
+  white-space:normal;
+  overflow:visible;
+  overflow-wrap:anywhere;
+  min-width:0
+}
+.gallery-info {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  width:100%;
+  padding:0;
+  border:0;
+  background:none;
+  color:inherit;
+  text-align:left;
+  font:inherit
+}
+.gallery-info:focus-visible {
+  outline-offset:-2px
+}
+.gallery-info bdi {
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap
+}
+.gallery-info span {
+  color:var(--muted);
+  font-size:17px
+}
+.gallery-info:hover span,.gallery-info:focus-visible span {
+  color:var(--accent)
+}
+#gallery-info-dialog {
+  width:min(580px,calc(100vw - 32px));
+  padding:24px;
+  max-height:85vh;
+  overflow-wrap:anywhere
+}
+#gallery-info-title {
+  margin:0 40px 10px 0
+}
+#gallery-info-description {
+  white-space:pre-wrap
+}
+#gallery-info-size {
+  border-top:1px solid var(--line);
+  padding-top:12px;
+  margin-bottom:0
+}
+@media(max-width:1150px) {
+  #pack-type-bar {
+    display:none
+  }
+  #pack-filter {
+    display:block
+  }
+  #pack-filters select {
+    flex:1 1 150px
+  }
+  #pack-filters .search {
+    flex:3 1 200px
+  }
+}
+@media(max-width:760px) {
+  #pack-filters .search {
+    flex-basis:100%
+  }
+  #pack-filters select {
+    flex:1 1 120px;
+    padding:0 6px
+  }
 }
 .pack-card details {
   margin:12px 0

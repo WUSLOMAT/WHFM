@@ -43,7 +43,7 @@
     <div class="sidebar-bottom">
       <button id="share-button" class="nav-item" data-title="share_title" data-label="share_title" aria-haspopup="dialog" aria-controls="share-dialog"><span class="nav-icon nav-svg" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 2v14m-4-4 4 4 4-4M15 18V4m-4 4 4-4 4 4"/></svg></span><span data-i18n="share_title">Import / Export</span></button>
       <button id="settings-button" class="nav-item"><span class="nav-icon">⚙</span><span data-i18n="settings">Settings</span></button>
-      <div class="version"><span>v0.31.9</span></div>
+      <div class="version"><span>v0.31.11</span></div>
       <div id="update-notice" hidden>
         <span id="update-message" role="status"></span>
         <a id="update-install" class="button primary small" hidden><span data-i18n="updates_install">Download and install update</span><span id="update-size"></span></a>
@@ -72,10 +72,12 @@
         <button type="button" class="button primary" id="gallery-connect" data-i18n="gallery_connect">Load from GitHub</button>
       </section>
       <div id="pack-filters" class="search-row" hidden>
-        <label class="search"><span>⌕</span><input id="pack-search" type="search" data-label="search_placeholder" data-placeholder="search_placeholder"></label>
-        <select id="pack-filter" data-label="packs"></select>
+        <div id="pack-type-bar" class="segmented" role="group"></div>
+        <select id="pack-filter"></select>
         <select id="pack-game" data-label="game_filter"></select>
+        <label class="search"><span>⌕</span><input id="pack-search" type="search" data-label="search_placeholder" data-placeholder="search_placeholder"></label>
       </div>
+      <div id="pack-results" class="results-line" hidden><span id="pack-result-count" role="status"></span></div>
       <p id="pack-status" role="status"></p>
       <div id="pack-list"></div>
     </section>
@@ -162,15 +164,13 @@
       </section>
       <section id="panel-updates" class="tab-panel" role="tabpanel" aria-labelledby="tab-updates" hidden>
         <div id="update-settings" class="settings-block" hidden>
-          <strong data-i18n="program_updates">Program updates</strong>
-          <label class="check"><input type="checkbox" name="check_updates" aria-describedby="update-settings-hint"><span data-i18n="updates_enable">Enable update checks</span></label>
-          <small id="update-settings-hint" data-i18n="program_updates_hint">When enabled, WHFM checks GitHub for new versions at startup and periodically while it is running. You choose when to open a release and download it.</small>
+          <label class="check"><input type="checkbox" name="check_updates" aria-describedby="update-settings-hint"><span><strong data-i18n="program_updates_check">Check for program updates</strong></span></label>
+          <small id="update-settings-hint" data-i18n="program_updates_check_hint">When this option is on, WHFM regularly checks GitHub for new versions. You choose when to download them.</small>
           <small id="update-status" role="status"></small>
         </div>
         <div id="pack-update-settings" class="settings-block" hidden>
-          <strong data-i18n="packs">Packs</strong>
-          <label class="check"><input type="checkbox" name="check_pack_updates" aria-describedby="pack-updates-hint"><span data-i18n="pack_updates">Check for pack updates</span></label>
-          <small id="pack-updates-hint" data-i18n="pack_updates_hint"></small>
+          <label class="check"><input type="checkbox" name="check_pack_updates" aria-describedby="pack-updates-hint"><span><strong data-i18n="pack_updates">Check for pack updates</strong></span></label>
+          <small id="pack-updates-hint" data-i18n="pack_updates_hint">When this option is on, WHFM regularly checks the GitHub catalog for newer versions of your imported packs. You choose which updates to import.</small>
           <small id="pack-update-status" role="status"></small>
         </div>
         <p id="updates-unconfigured" class="muted" data-i18n="gallery_unconfigured"></p>
@@ -225,6 +225,13 @@
     <button type="button" class="icon-button close-dialog" data-label="close" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button>
     <img alt="">
     <p id="share-caption"></p>
+  </dialog>
+  <dialog id="gallery-info-dialog" aria-labelledby="gallery-info-title">
+    <button type="button" class="icon-button close-dialog" data-label="close" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3 3l10 10M13 3L3 13"/></svg></button>
+    <h2 id="gallery-info-title"></h2>
+    <p id="gallery-info-type" class="muted"></p>
+    <p id="gallery-info-description"></p>
+    <p id="gallery-info-size" class="muted"></p>
   </dialog>
   <dialog id="share-dialog" closedby="none" class="settings-dialog share-dialog" aria-labelledby="share-title">
     <button type="button" class="icon-button close-dialog" data-label="close" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button>

@@ -2,6 +2,8 @@
 
 ## English
 
+0.31.11 uses the library card layout in the gallery. Select a title to read the full details before downloading. The filters preserve keyboard focus and the size and version wrap at larger text sizes. With pack checks enabled, refreshing the gallery also refreshes the comparison for received packs.
+
 0.31.9 can download a verified program ZIP from the Windows desktop window, install it alongside the current version and restart on request. The GitHub link remains available for manual downloads.
 
 0.31.8 connects the optional gallery to the WHFM repository. You can preview a whole pack or an individual map before importing it. The Mac guide explains the warning that can appear after a download.
@@ -292,6 +294,8 @@ Cards show the variant's date at the bottom right, with time from detail level 3
 0.15.1: Rebuilding screenshots preserves the previous versions if writing fails; images already completed stay completed. Pending uploads remain tied to their original library and are refused if the library changed. Quick display changes save in click order. **Clear filters** resets the remembered filters; **In MCC / Not in MCC** includes every profile and Temporary. The default target's label follows language changes without clearing unsaved settings.
 
 ## Deutsch
+
+0.31.11 verwendet in der Galerie das Kartenraster der Bibliothek. Öffne den Titel für vollständige Details vor dem Download. Die Filter behalten den Tastaturfokus. Größe und Version bleiben bei größerer Schrift lesbar. Bei aktiver Paketprüfung aktualisiert das Laden der Galerie auch den Vergleich der empfangenen Pakete.
 
 0.31.9 kann im Windows-Fenster nach Bestätigung das Programm-Update laden, prüfen und neben der bisherigen Version installieren. Du entscheidest, wann WHFM neu startet. Der GitHub-Link bleibt für den manuellen Download verfügbar.
 

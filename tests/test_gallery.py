@@ -1,5 +1,6 @@
 """Gallery and import use a private library, a loopback service and in-memory release assets."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import errno
 import hashlib
@@ -438,10 +439,7 @@ class GalleryTest(unittest.TestCase):
 
     def test_failed_disable_keeps_the_confirmed_preference_and_existing_schedule(self):
         self.request("settings", check_pack_updates=True)
-        deadline = time.monotonic() + 4
-        while self.server.pack_updates.running:
-            self.assertLess(time.monotonic(), deadline)
-            time.sleep(.01)
+        self.wait_for_check()
         scheduled = self.server.pack_updates.next_check
         with patch.object(self.library, "save_settings", side_effect=OSError("cannot write")):
             for _ in range(3):
@@ -452,6 +450,103 @@ class GalleryTest(unittest.TestCase):
         self.assertTrue(self.request("gallery/status")["preference"])
         self.assertEqual(self.server.pack_updates.next_check, scheduled)
         self.assertEqual(self.requested, ["catalog.json"])
+
+    def wait_for_check(self):
+        deadline = time.monotonic() + 4
+        while self.server.pack_updates.running:
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(.01)
+        return self.request("gallery/status")
+
+    def test_manual_catalog_replaces_update_list_and_preview_without_extra_requests(self):
+        old = dict(self.map, kind="pack", sha256="0" * 64)
+        self.catalog = [old]
+        self.request("settings", check_pack_updates=True)
+        self.assertEqual(self.wait_for_check()["items"], [old])
+        self.catalog = [dict(old, version=2, sha256="a" * 64)]
+        self.request("gallery/list", connect=True)
+        self.assertEqual(self.request("gallery/status")["items"], self.catalog)
+        with self.assertRaises(HTTPError) as caught:
+            self.request("gallery/preview", session="withdrawn", id="castle", sha256=old["sha256"])
+        self.assertEqual(json.load(caught.exception)["error"], "gallery_changed")
+        self.catalog = [self.map]
+        self.request("gallery/list", connect=True)
+        preview = self.request("gallery/preview", session="new", id="castle", sha256=self.map["sha256"])
+        self.request("import/discard", id=preview["id"])
+        self.catalog = []
+        self.request("gallery/list", connect=True)
+        status = self.request("gallery/status")
+        self.assertEqual((status["status"], status["items"]), ("current", []))
+        self.assertEqual(self.requested, ["catalog.json"] * 3 + ["castle.zip", "catalog.json"])
+        self.request("settings", check_pack_updates=False)
+        self.catalog = [self.map]
+        self.request("gallery/list", connect=True)
+        self.assertEqual(self.request("gallery/status")["items"], [])
+
+    def test_late_automatic_catalog_cannot_replace_a_newer_visit(self):
+        started, finish = threading.Event(), threading.Event()
+
+        def delayed(repository):
+            started.set()
+            finish.wait(5)
+            return [dict(self.map, version=1)]
+
+        with patch.object(self.server.pack_updates, "fetch", delayed):
+            try:
+                self.request("settings", check_pack_updates=True)
+                self.assertTrue(started.wait(3))
+                self.catalog = [dict(self.map, version=2)]
+                self.request("gallery/list", connect=True)
+                self.assertEqual(self.request("gallery/status")["items"], self.catalog)
+            finally:
+                finish.set()
+            self.assertEqual(self.wait_for_check()["items"], self.catalog)
+
+    @contextmanager
+    def delayed_visit(self):
+        started, finish = threading.Event(), threading.Event()
+
+        def delayed(repository):
+            started.set()
+            finish.wait(5)
+            return [dict(self.map, version=2)]
+
+        with patch.object(gallery, "fetch_catalog", delayed), ThreadPoolExecutor(max_workers=1) as pool:
+            result = pool.submit(self.request, "gallery/list", connect=True)
+            try:
+                self.assertTrue(started.wait(3))
+                yield result
+            finally:
+                finish.set()
+
+    def test_manual_catalog_cannot_cross_a_library_switch_or_a_new_consent(self):
+        self.request("settings", check_pack_updates=True)
+        self.assertEqual(self.wait_for_check()["items"], [self.map])
+        with self.delayed_visit() as first:
+            self.request("settings", archive_root=str(self.root / "other"))
+        with self.assertRaises(HTTPError) as caught:
+            first.result()
+        self.assertEqual(json.load(caught.exception)["error"], "library_changed")
+        self.assertEqual(self.request("gallery/status")["items"], [self.map])
+        with self.delayed_visit() as second:
+            self.request("settings", check_pack_updates=False)
+            self.request("settings", check_pack_updates=True)
+            self.assertEqual(self.wait_for_check()["items"], [self.map])
+        self.assertEqual(second.result()["items"][0]["version"], 2)
+        self.assertEqual(self.request("gallery/status")["items"], [self.map])
+
+    def test_older_manual_reply_cannot_replace_newer_automatic_results(self):
+        self.request("settings", check_pack_updates=True)
+        self.assertEqual(self.wait_for_check()["items"], [self.map])
+        with self.delayed_visit() as older:
+            self.catalog = [dict(self.map, version=3)]
+            self.server.pack_updates.next_check = 0
+            self.server.pack_updates.start_if_due()
+            self.assertEqual(self.wait_for_check()["items"], self.catalog)
+        with self.assertRaises(HTTPError) as caught:
+            older.result()
+        self.assertEqual(json.load(caught.exception)["error"], "gallery_changed")
+        self.assertEqual(self.request("gallery/status")["items"], self.catalog)
 
     def test_only_the_catalog_is_checked_when_pack_updates_are_enabled(self):
         self.request("settings", check_pack_updates=True)
@@ -472,6 +567,83 @@ class GalleryTest(unittest.TestCase):
                 gallery.parse_catalog(json.dumps({"format":1, "items":[dict(self.map, **change)]}).encode())
         with self.assertRaisesRegex(LibraryError, "gallery_invalid"):
             gallery.parse_catalog(json.dumps({"format":1, "items":[self.map, self.map]}).encode())
+
+    @unittest.skipUnless(os.environ.get("WHFM_BROWSER_TESTS") == "1", "enable headless browser checks")
+    def test_gallery_uses_library_grid_filter_spacing_and_equal_card_rows(self):
+        from playwright.sync_api import sync_playwright
+        self.catalog = [
+            dict(self.map, id=str(i), kind="map" if i else "pack", name="Variant " + str(i),
+                 description=("Different lengths " * 28).strip() if not i else "Short",
+                 games=["Halo3" if i != 3 else "HaloReach"])
+            for i in range(12)
+        ]
+        gallery.parse_catalog(json.dumps({"format":1, "items":self.catalog}).encode())
+        with sync_playwright() as pw:
+            edge = Path(os.environ.get("WHFM_TEST_BROWSER", r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"))
+            browser = pw.chromium.launch(headless=True, **({"executable_path":str(edge)} if edge.is_file() else {}))
+            page = browser.new_page()
+            page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(self.url + "/") else route.abort())
+            page.goto(self.url)
+            page.click('[data-pack-view="gallery"]')
+            self.assertFalse(self.requested)
+            page.click("#gallery-connect")
+            page.wait_for_selector(".gallery-card")
+            for width in (2120, 1360, 1150, 768, 390, 320):
+                with self.subTest(width=width):
+                    page.set_viewport_size({"width":width, "height":920})
+                    layout = page.evaluate("""() => {
+                        const box = s => document.querySelector(s).getBoundingClientRect();
+                        const cards = [...document.querySelectorAll(".gallery-card")];
+                        const controls = [...document.querySelectorAll("#pack-filters select, #pack-filters .search, #pack-type-bar")];
+                        const library = document.createElement("div");
+                        library.className="grid";
+                        document.querySelector("#packs-view").append(library);
+                        // Edge distributes fractional pixels slightly differently in an empty reference grid.
+                        const columns = el => getComputedStyle(el).gridTemplateColumns.split(' ').map(parseFloat);
+                        const actual = columns(document.querySelector("#pack-list")), reference = columns(library);
+                        const matches = actual.length === reference.length &&
+                            actual.every((width, i) => Math.abs(width - reference[i]) < 0.1);
+                        library.remove();
+                        return {matches, overflow:document.documentElement.scrollWidth > innerWidth,
+                            heights:[...new Set(controls.filter(el=>el.offsetWidth).map(el=>el.offsetHeight))],
+                            gap:box("#pack-list").top-box("#pack-filters").bottom,
+                            rows:new Set(cards.map(el=>el.offsetHeight)).size,
+                            aligned:new Set(cards.map(el=>Math.round(el.querySelector("[data-gallery-item]").getBoundingClientRect().bottom-
+                                el.getBoundingClientRect().bottom))).size,
+                            inset:box(".gallery-card .card-visual").left-box(".gallery-card").left};
+                    }""")
+                    self.assertTrue(layout["matches"])
+                    self.assertFalse(layout["overflow"])
+                    self.assertEqual(layout["heights"], [40])
+                    self.assertGreaterEqual(layout["gap"], 20)
+                    self.assertEqual((layout["rows"], layout["aligned"], layout["inset"]), (1, 1, 1))
+            page.select_option("#pack-filter","map")
+            self.assertEqual(page.locator(".gallery-card").count(), 11)
+            page.focus("#pack-search")
+            page.keyboard.press("Tab")
+            self.assertTrue(page.evaluate("document.activeElement.id === 'pack-filter'"))
+            page.set_viewport_size({"width":1600,"height":920})
+            page.wait_for_function("document.activeElement.dataset.packType === 'map'",timeout=3500)
+            self.assertEqual(page.get_attribute('[data-pack-type="map"]', "aria-pressed"), "true")
+            page.click('[data-pack-type="pack"]')
+            self.assertEqual(page.locator(".gallery-card").count(), 1)
+            page.focus('[data-pack-type="pack"]')
+            page.set_viewport_size({"width":320,"height":920})
+            page.wait_for_function("document.activeElement.id === 'pack-filter'",timeout=3500)
+            page.focus(".gallery-info")
+            page.keyboard.press("Enter")
+            self.assertTrue(page.is_visible("#gallery-info-dialog"))
+            self.assertEqual(page.inner_text("#gallery-info-description"), self.catalog[0]["description"])
+            page.keyboard.press("Escape")
+            page.wait_for_selector("#gallery-info-dialog", state="hidden")
+            page.add_style_tag(content=".gallery-card .card-meta span {font-size:34px!important}")
+            self.assertTrue(page.locator(".gallery-card .card-meta span").evaluate_all(
+                "els => els.length===2 && els.every(el => el.scrollWidth <= el.clientWidth + 1 && getComputedStyle(el).overflow !== 'hidden')"))
+            page.select_option("#pack-game", "HaloReach")
+            self.assertTrue(page.is_visible("#pack-status"))
+            self.assertTrue(page.is_hidden("#pack-results"))
+            self.assertEqual(self.requested, ["catalog.json"])
+            browser.close()
 
     @unittest.skipUnless(os.environ.get("WHFM_BROWSER_TESTS") == "1", "enable headless browser checks")
     def test_gallery_browser_opens_only_on_request_and_imports_a_single_variant(self):

@@ -27,7 +27,7 @@ function preferenceChange(packs, phase, id, value) {
   else pendingPreferences.set(packs, {phase, id, since:Date.now()});
   if (packs) {
     galleryRequest++;
-    galleryState = {...galleryState, items:[]};
+    galleryState = {...galleryState, items:[], status:"waiting"};
     if (phase === "saved") galleryState.preference = value;
     showPackSettings();
     if (packView) renderPackView();
