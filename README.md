@@ -1,6 +1,6 @@
 # Wuslo's Halo File Manager (WHFM)
 
-**0.34.0 · Windows x64 · [macOS browser preview](#macos-browser-preview)** · [What's new](CHANGELOG.md)
+**0.35.0 · Windows x64 · [macOS browser preview](#macos-browser-preview)** · [What's new](CHANGELOG.md)
 
 **Quick start** · [Español](docs/start/es.md) · [Français](docs/start/fr.md) · [Italiano](docs/start/it.md) · [Norsk bokmål](docs/start/nb.md) · [Polski](docs/start/pl.md) · [Português (Brasil)](docs/start/pt-BR.md) · [Русский](docs/start/ru.md)
 
@@ -83,9 +83,9 @@ Online creator lookup is optional. When requested, it sends creators’ Xbox IDs
 
 ## Program updates
 
-On first launch, choose whether WHFM should check GitHub for updates. If enabled, WHFM checks for new releases at startup and once a day while it stays open. Open **Settings → Updates** to control program and pack checks separately.
+Enable program and pack checks separately in **Settings → Updates**. WHFM checks at startup, daily and when you open that tab more than ten minutes after the last attempt. **Check now** refreshes the result. The time shown is the last successful check.
 
-If the Windows app offers **Download and install update**, confirm the download, save your work and choose **Restart now** or **Later**. WHFM installs into a separate folder. Existing shortcuts still open the previous version. For manual installation and older versions, see [getting a new version](docs/guide.md#get-a-new-version) and [Windows updates](desktop/README.md#updating-the-portable-windows-app).
+Choose **Download and install update** when available. Confirm in the [Windows app](desktop/README.md#updating-the-portable-windows-app) or [macOS dialog](docs/macos.md#update). Save your work before choosing **Restart now**. WHFM keeps the previous folder. If you only see a release link, [update manually](docs/guide.md#get-a-new-version).
 
 ## macOS browser preview
 

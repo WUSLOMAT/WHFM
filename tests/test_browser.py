@@ -751,6 +751,7 @@ class BrowserTest(unittest.TestCase):
         empty = lib.create_folder("map", "Empty")["folder_id"]
         lib.edit_folder(empty, "Empty", cover=cover)
         page.reload()
+        page.wait_for_selector(".card-open, .folder-open")  # an earlier click on this button is lost
         page.click("#share-button")
         page.click("#export-button")
         originals = sum(e["metadata"]["size"] for e in maps)
@@ -1736,7 +1737,7 @@ class BrowserTest(unittest.TestCase):
         page.click("#settings-button")
         page.click("#tab-mcc")
         page.fill("#settings-form [name=archive_root]", str(Path(library.config["mcc_root"]) / "inside"))
-        save("settings", "save_settings")
+        save("settings", "save_settings", "#settings-actions .primary")
         self.assertIn("inside", page.input_value("#settings-form [name=archive_root]"))
         refused("settings")
         self.open_versions()
@@ -7128,6 +7129,17 @@ class BrowserTest(unittest.TestCase):
         page.click("#ask-cancel")
         look = page.locator(".pack-remove").first.evaluate("button => [getComputedStyle(button).paddingLeft, getComputedStyle(button).borderTopWidth]")
         self.assertEqual(look, page.locator(".pack-edit").first.evaluate("button => [getComputedStyle(button).paddingLeft, getComputedStyle(button).borderTopWidth]"))
+
+    def test_sharing_is_disabled_until_the_page_has_its_library(self):
+        page, held = self.page, []
+        page.route("**/api/state", lambda route: held.append(route), times=1)
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_selector("#share-button:disabled", state="attached")
+        self.assertTrue(page.is_disabled("#empty-import"))
+        self.assertTrue(held)
+        held[0].continue_()
+        page.click("#share-button")
+        self.assertTrue(page.is_visible("#import-file"))
 
     def test_a_check_that_is_off_says_so_only_by_its_tick(self):
         page = self.page

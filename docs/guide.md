@@ -6,11 +6,20 @@
 
 If you use 0.31.8 or earlier, download the latest application ZIP manually once. The Windows desktop app has offered direct updates since 0.31.9. Only published releases marked as stable appear in the update check. WHFM skips drafts and pre-releases. Windows may display **Unknown publisher** because WHFM.exe is unsigned. Only continue if you have checked the source and trust the download. If you cancel the Windows prompt after the old program has closed, start the previous version from its own folder.
 
-WHFM can check the public [WUSLOMAT/WHFM releases](https://github.com/WUSLOMAT/WHFM/releases) after you opt in. You can change this under **Settings → Updates**. On a successful check WHFM waits a day before checking again while it stays open. If a check fails it retries after an hour. It sends a request for the latest release metadata without sending your library, player IDs or account credentials. GitHub receives the request from your network. The release page opens only when you follow the link.
+On first launch, choose whether WHFM should check the public [WUSLOMAT/WHFM releases](https://github.com/WUSLOMAT/WHFM/releases). Under **Settings → Updates**, you can enable **Check for program updates** and **Check for pack updates** independently.
 
-In a Windows desktop window that started its own service, **Download and install update** opens a confirmation with version, size and folder. After installation, save your work before choosing **Restart now**. **Later** leaves the verified files in a new folder next to the current copy. Open the new executable there if you postpone the restart. See [Windows updates](../desktop/README.md#updating-the-portable-windows-app).
+- Each enabled check runs at startup and normally once every 24 hours while WHFM is running. After a failed check, WHFM retries after an hour.
+- Opening the **Updates** tab runs each enabled check if more than ten minutes have passed since its last attempt. Reloading the page alone can still show an earlier result.
+- Choose **Check now** beside the setting you enabled to request a fresh result. Checking does not install anything.
+- **Last checked** shows the last successful check in local time, including the date for earlier days. If a later attempt fails, WHFM keeps the link to any update it already found.
 
-For a manual update, download the **WHFM** ZIP listed under **Assets** for the selected release. GitHub’s automatically generated source archives need additional setup. Close the old version and extract the new one into its own folder. The Windows runtime is included. For the Mac test version, follow the [setup instructions](macos.md) and use only synthetic data.
+When a new version is available, look under the logo in the sidebar or open **Settings → Updates**. The program check requests release information from GitHub. Your library, player IDs and account credentials stay on your device. GitHub receives the request from your network. The release page opens only when you follow the link.
+
+In a Windows desktop window that started its own service, **Download and install update** opens a confirmation with version, size and folder. After installation, save your work before choosing **Restart now**. **Later** leaves the verified files in a new folder next to the current copy. Open the new executable there if you postpone the restart. Existing Windows shortcuts still point to the earlier folder. See [Windows updates](../desktop/README.md#updating-the-portable-windows-app).
+
+On macOS, start WHFM with **start.command**. If **Download and install update** is available, review the source, version and destination in the macOS dialog. Confirm there to download the ZIP. WHFM prepares a separate folder. Save changes in all open WHFM tabs and wait for transfers to finish before choosing **Restart now**. See [updating on macOS](macos.md#update) for setup, restart and how to reopen the previous version.
+
+If you only see the release link, follow it to update manually. Download the **WHFM** ZIP listed under **Assets** for the selected release. GitHub’s automatically generated source archives need additional setup. Close the old version and extract the new one into its own folder. The Windows runtime is included. For the Mac test version, follow the [setup instructions](macos.md) and use only synthetic data.
 
 ## Open WHFM on Windows
 
@@ -285,7 +294,7 @@ For packs, films and larger items, opening the card shows the description, suppo
 
 **Load automatically when opened** is off by default. When enabled, opening a gallery section can fetch the catalog. WHFM saves the preference locally and can reuse a successful catalog for up to five minutes in the same library. After a refresh error, pack catalog change, restart or library switch, WHFM may need to fetch it again sooner. The refresh arrow checks immediately. Leaving the page open, changing filters or searching does not poll the catalog. Turning the option off clears the gallery session.
 
-**Pack updates** are separate. Optional periodic checks under **Settings → Updates** fetch catalog metadata. WHFM compares pack versions locally. A pack update needs a matching pack ID and a higher edition number. Downloading an individual map does not subscribe you to updates for the corresponding pack. If pack checks are on, loading the gallery manually also refreshes this comparison.
+**Pack updates** have their own switch and **Check now** button under **Settings → Updates**. When enabled, this check fetches catalog metadata on the [same schedule as program updates](#get-a-new-version). WHFM compares pack versions locally. A pack update needs a matching pack ID and a higher edition number. Downloading an individual map does not subscribe you to updates for the corresponding pack. If pack checks are on, loading the gallery manually also refreshes this comparison.
 
 For publishing, use a dedicated release tagged `whfm-gallery`. Mark it as a pre-release so it cannot replace the latest program release. Put the base map name in the catalog description when it differs from the variant name. The search matches catalog names and descriptions. Attach `catalog.json`, one WHFM ZIP named `<id>.zip` per item and optionally a single WebP preview named `<id>.webp` (up to 480 pixels on the longer side, 256 KiB, no metadata). The catalog is UTF-8 JSON with `format` equal to 1 and an `items` array. Each record requires these fields.
 

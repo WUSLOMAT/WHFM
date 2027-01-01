@@ -6,6 +6,7 @@ from http.client import HTTPException
 import re
 import threading
 import time
+from time import time as wall_time
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -16,6 +17,8 @@ from . import __version__
 RELEASE_REPOSITORY = "WUSLOMAT/WHFM"
 CHECK_INTERVAL = 24 * 60 * 60
 RETRY_INTERVAL = 60 * 60
+TAB_INTERVAL = 10 * 60
+MANUAL_INTERVAL = 5
 MAX_RESPONSE = 512 * 1024
 MAX_DOWNLOAD = 256 * 1024 ** 2
 VERSION_TAG = re.compile(r"v?(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})")
@@ -97,6 +100,10 @@ class UpdateCheck:
         self.disabling = False
         self.running = False
         self.next_check = 0
+        self.next_wall = 0
+        self.checked_at = self.attempted_at = self.attempted_tick = None
+        self.failed = False
+        self.manual_after = 0
         self.status = "waiting"
         self.release = None
 
@@ -108,7 +115,9 @@ class UpdateCheck:
             if preference != self.preference:
                 self.preference = preference
                 self.generation += 1
-                self.next_check = 0
+                self.next_check = self.next_wall = 0
+                self.checked_at = self.attempted_at = self.attempted_tick = None
+                self.failed = False
                 self.status = "waiting"
                 self.release = None
 
@@ -117,14 +126,20 @@ class UpdateCheck:
         with self.lock:
             self.disabling = True
             self.generation += 1
-            if self.preference is True and self.next_check <= time.monotonic():
-                self.next_check = time.monotonic() + RETRY_INTERVAL
+            tick, now = time.monotonic(), wall_time()
+            if self.preference is True and (self.next_check <= tick or self.next_wall <= now):
+                self.next_check = tick + RETRY_INTERVAL
+                self.next_wall = now + RETRY_INTERVAL
 
     def snapshot(self):
         with self.lock:
             status = self.status if self.preference is True else "offline"
-            return {"configured": self.repository is not None, "preference": self.preference,
-                    "status": status, "release": self.release}
+            result = {"configured": self.repository is not None, "preference": self.preference,
+                      "status": status, "release": self.release}
+            if self.preference is True:
+                result.update(checked_at=self.checked_at, running=self.running, failed=self.failed,
+                              retry_after=max(0, self.manual_after - time.monotonic()))
+            return result
 
     def begin_manual_check(self):
         """Share an explicit gallery visit only with the current opt-in."""
@@ -141,18 +156,39 @@ class UpdateCheck:
                 return True  # An explicit visit is still allowed, but cannot update the comparison.
             if order <= self.completed:
                 return self.release == release
-            self.release = release
-            if failed:
-                self.status = "unavailable"
-            else:
+            if not failed:
                 self.completed = order
+                self.release = release
                 self.status = "available" if release else "current"
-            self.next_check = time.monotonic() + (RETRY_INTERVAL if failed else CHECK_INTERVAL)
+            self.schedule(failed)
             return True
 
-    def start_if_due(self):
+    def schedule(self, failed):
+        # A monotonic clock can stop during sleep. Wall time alone can jump backwards.
+        self.attempted_tick, self.attempted_at = time.monotonic(), wall_time()
+        self.failed = failed
+        if not failed:
+            self.checked_at = self.attempted_at
+        elif not self.release:
+            self.status = "unavailable"
+        interval = RETRY_INTERVAL if failed else CHECK_INTERVAL
+        self.next_check = self.attempted_tick + interval
+        self.next_wall = self.attempted_at + interval
+
+    def start_if_due(self, trigger="timer"):
         with self.lock:
-            if not self.repository or self.preference is not True or self.disabling or self.running or time.monotonic() < self.next_check:
+            if not self.repository or self.preference is not True or self.disabling or self.running:
+                return
+            tick, now = time.monotonic(), wall_time()
+            if trigger in ("manual", "open"):
+                if tick < self.manual_after:
+                    return
+                if trigger == "open" and self.attempted_at is not None:
+                    age = max(tick - self.attempted_tick, now - self.attempted_at)
+                    if age <= TAB_INTERVAL:
+                        return
+                self.manual_after = tick + MANUAL_INTERVAL
+            elif tick < self.next_check and now < self.next_wall:
                 return
             self.started += 1
             worker = threading.Thread(target=self.check, args=(self.generation, self.started), daemon=True, name="whfm-update")
@@ -161,8 +197,7 @@ class UpdateCheck:
                 worker.start()
             except RuntimeError:
                 self.running = False
-                self.next_check = time.monotonic() + RETRY_INTERVAL
-                self.status = "unavailable"
+                self.schedule(failed=True)
 
     def check(self, generation, order):
         def verify_consent():

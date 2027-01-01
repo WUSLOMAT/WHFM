@@ -378,7 +378,6 @@ function showPackSettings() {
   if (!checkbox.disabled) checkbox.checked = galleryState?.preference === true;
   const pending = pendingPreferences.get(true);
   checkbox.indeterminate = pending?.phase === "unknown";
-  const status = $("#pack-update-status");
   let key;
   if (pending) key = pending.phase === "unknown" ? "update_unconfirmed" : "updates_status_waiting";
   else if (galleryState?.preference !== true) key = "";  // the empty tick says it
@@ -394,8 +393,7 @@ function showPackSettings() {
       key = newer ? "pack_updates_available" : "pack_updates_none";
     }
   }
-  const message = configured && key ? t(key) : "";
-  if (status.textContent !== message) status.textContent = message;
+  showCheck(true, galleryState, configured && key ? t(key) : "");
 }
 
 async function readGalleryStatus() {

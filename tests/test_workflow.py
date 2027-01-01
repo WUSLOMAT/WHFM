@@ -128,6 +128,7 @@ def setUpModule():
     for patch in (mock.patch("whfm.creators.urlopen", side_effect=NetworkBlocked("network blocked in tests")),
                   mock.patch("whfm.updates.build_opener", side_effect=NetworkBlocked("network blocked in tests")),
                   mock.patch("whfm.gallery.build_opener", side_effect=NetworkBlocked("network blocked in tests")),
+                  mock.patch("whfm.program_update.build_opener", side_effect=NetworkBlocked("network blocked in tests")),
                   mock.patch("whfm.library.default_mcc_root", return_value=root / "no-real-MCC"),
                   mock.patch("whfm.library.default_state_dir", return_value=root / "no-real-state"),
                   mock.patch("whfm.library.default_reclaimer_root", return_value=root / "no-real-Reclaimer"),

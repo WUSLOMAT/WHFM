@@ -8,6 +8,7 @@ if sys.version_info < (3, 12):  # before the other modules, which use 3.12
 
 import argparse
 import os
+import signal
 from http.client import HTTPConnection, HTTPException
 import json
 from pathlib import Path
@@ -18,6 +19,7 @@ import webbrowser
 from . import __version__
 
 try:
+    from . import program_update
     from .library import Library, LibraryError, StartupCancelled, default_state_dir
     from .server import DesktopServer, Server
 except ImportError as error:
@@ -88,6 +90,26 @@ def watch_launcher(server):
         server.begin_shutdown()
 
 
+def stop_now(number, frame):
+    os.write(1, b"Stopped. WHFM checks unfinished files at the next start.\n")
+    os._exit(130)  # waits for no request and no copy
+
+
+def interrupt(number, frame):
+    """The first Ctrl+C. From here on the next one counts at any moment, also while the end already waits for a copy."""
+    signal.signal(signal.SIGINT, stop_now)
+    raise KeyboardInterrupt
+
+
+def serve(server):
+    """Until the window, the page or Ctrl+C ends this service."""
+    server.timeout = 0.1
+    while not server.stopping.is_set():
+        server.handle_request()
+        if not server.stopping.is_set():
+            server.service_actions()
+
+
 def run_desktop(state_dir, port):
     """The launcher owns only the process that sent ready. Closing its input pipe is also a stop request."""
     server = bind_service(DesktopServer, port, state_dir)
@@ -115,11 +137,7 @@ def run_desktop(state_dir, port):
                 return
             try:
                 desktop_reply("ready", f"http://127.0.0.1:{server.server_port}")
-                server.timeout = 0.1
-                while not server.stopping.is_set():
-                    server.handle_request()
-                    if not server.stopping.is_set():
-                        server.service_actions()
+                serve(server)
             except (BrokenPipeError, ConnectionResetError, KeyboardInterrupt):
                 pass
     finally:
@@ -170,6 +188,8 @@ def main():
                         help="create 0.3 display variants for older screenshots, then exit; stop the service first")
     parser.add_argument("--cleanup-legacy-images", action="store_true",
                         help="delete the files --migrate-images moved to legacy-images, then exit")
+    parser.add_argument("--this-version", action="store_true",
+                        help="macOS: open this copy even if an update installed a newer one next to it")
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
         parser.error("--port must be between 0 and 65535")
@@ -199,7 +219,13 @@ def main():
         for path, reason in report["kept"]:
             print(f"  kept ({reason}): {path}")
         return
-    server = bind_service(Server, args.port, state_dir)
+    # start.command on macOS: WHFM can hand over to a new version, so it finishes accepted work at its end, as the Windows app does.
+    replaceable = program_update.available()
+    if replaceable and not args.this_version:
+        program_update.open_newest(sys.argv[1:])
+    if replaceable:
+        signal.signal(signal.SIGINT, interrupt)
+    server = bind_service(DesktopServer if replaceable else Server, args.port, state_dir)
     if server is None:
         url = f"http://127.0.0.1:{args.port}"
         print(f"WHFM is already running: {url}")
@@ -209,21 +235,44 @@ def main():
             except KeyboardInterrupt:
                 pass
         return
-    with server:
-        try:
-            library = open_library(state_dir)
-            server.attach(library)
+    library = None
+    try:
+        with server:
             try:
-                library.scan()
-            except Exception:
-                pass  # the page opens all the same and says what is wrong
-            url = f"http://127.0.0.1:{server.server_port}"
-            print(f"WHFM {__version__}: {url}\nData: {state_dir}\nPress Ctrl+C to stop.", flush=True)
-            if not args.no_browser:
-                webbrowser.open(url)
-            server.serve_forever()
-        except KeyboardInterrupt:
-            pass
+                library = open_library(state_dir)
+                server.attach(library)
+                try:
+                    library.scan()
+                except Exception:
+                    pass  # the page opens all the same and says what is wrong
+                url = f"http://127.0.0.1:{server.server_port}"
+                print(f"WHFM {__version__}: {url}\nData: {state_dir}\nPress Ctrl+C to stop.", flush=True)
+                if replaceable:
+                    server.program = program_update.ProgramUpdate(server.updates)
+                    program_update.note_previous()
+                if not args.no_browser:
+                    webbrowser.open(url)
+                if replaceable:
+                    serve(server)
+                else:
+                    server.serve_forever()
+            except KeyboardInterrupt:
+                pass
+            if replaceable and server.library is not None and any(worker.is_alive() for worker in server.workers()):
+                print("Finishing file operations. Press Ctrl+C again to stop at once.", flush=True)
+    except KeyboardInterrupt:
+        if not replaceable:
+            raise
+        stop_now(None, None)  # Ctrl+C while the end after "Restart now" waited for a copy
+    if not replaceable:
+        return
+    if library is not None:
+        library.close()
+    prepared = server.program and server.program.restart
+    if prepared:
+        program_update.hand_over(prepared, server.server_port, state_dir, server.close_error)
+    elif server.close_error:
+        raise SystemExit(server.close_error)
 
 
 if __name__ == "__main__":

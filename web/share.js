@@ -891,6 +891,7 @@ function bindSharing() {
     if (event.key === "Enter") event.preventDefault();
   };
   $("#empty-import").onclick = $("#share-button").onclick = () => openSharing("import");
+  $("#empty-import").disabled = $("#share-button").disabled = false;
   $("#share-dialog").onclose = event => {
     if (event.target.open) return;  // open again already
     clearImport();

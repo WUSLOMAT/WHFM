@@ -102,15 +102,8 @@ namespace Whfm {
                     : Config.Text("Checking and installing…","Prüfung und Installation laufen…");
             });
             try {
-                using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancel.Token)) {
-                    deadline.CancelAfter(TimeSpan.FromMinutes(5));
-                    try {
-                        Installed = await Task.Run(() => offer.Prepare(config, address, ((IProgress<int>)progress).Report, deadline.Token));
-                    } catch (Exception) when (deadline.IsCancellationRequested && !userCancelled) {
-                        throw new TimeoutException(Config.Text("The update timed out. Try again later.",
-                            "Das Zeitlimit für das Update ist abgelaufen. Versuche es später erneut."));
-                    }
-                }
+                // A slow line may take as long as it needs. ProgramUpdate.Read gives up when nothing arrives any more.
+                Installed = await Task.Run(() => offer.Prepare(config, address, ((IProgress<int>)progress).Report, cancel.Token));
                 Ready();
             } catch (Exception ex) { Failed(ex); }
             finally { EndWork(); }

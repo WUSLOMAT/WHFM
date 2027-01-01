@@ -1,6 +1,7 @@
 let updateState, wantedUpdateChoice, updateRead = 0, updateTimer;
 const updateChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("whfm-update-preferences") : null;
 const pendingPreferences = new Map();
+const requestingChecks = new Map();
 
 function showUpdateSources() {
   const message = $("#updates-unconfigured");
@@ -17,7 +18,60 @@ function canRefreshPreference(packs) {
 function nextStatusDelay(packs, snapshot) {
   const pending = pendingPreferences.get(packs);
   if (pending) return Date.now() - pending.since < 15_000 ? 2000 : 30_000;
+  if (snapshot?.running) return 1000;
+  if (snapshot?.retry_after > 0) return Math.max(100, Math.ceil(snapshot.retry_after * 1000));
   return snapshot?.status === "waiting" ? 2000 : 30_000;
+}
+
+function showCheck(packs, snapshot, message) {
+  const prefix = packs ? "#pack-update" : "#update";
+  const button = $(prefix + "-check-now"), status = $(prefix + "-status");
+  const enabled = snapshot?.configured && snapshot.preference === true;
+  const pending = pendingPreferences.has(packs);
+  const checking = snapshot?.running || requestingChecks.get(packs) === "manual";
+  button.hidden = !enabled || pending;
+  button.setAttribute("aria-disabled", String(button.hidden || checking || snapshot.retry_after > 0 || desktopOffline));
+  if (enabled && !pending) {
+    const parts = [checking ? t("update_checking") : message];
+    if (!checking && snapshot.failed && snapshot.status !== "unavailable") parts.push(t("updates_status_unavailable"));
+    if (Number.isFinite(snapshot.checked_at)) {
+      const date = new Date(snapshot.checked_at * 1000);
+      const today = date.toDateString() === new Date().toDateString();
+      const time = date.toLocaleString(lang, {dateStyle:today ? undefined : "medium", timeStyle:"short"});
+      parts.push(t("update_checked_at", {time}));
+    }
+    message = parts.filter(Boolean).join(" · ");
+  }
+  if (status.textContent !== message) status.textContent = message;
+}
+
+async function requestCheck(packs, trigger) {
+  if (pendingPreferences.has(packs) || desktopOffline) return;
+  const previous = requestingChecks.get(packs);
+  if (previous && !(previous === "open" && trigger === "manual")) return;
+  const snapshot = packs ? galleryState : updateState;
+  const refresh = packs ? readGalleryStatus : readUpdateStatus;
+  if (trigger === "manual" && (snapshot?.preference !== true || !snapshot.configured || snapshot.running || snapshot.retry_after > 0)) return;
+  const renderStatus = packs ? showPackSettings : renderUpdates;
+  requestingChecks.set(packs, trigger);
+  if (trigger === "manual") renderStatus();
+  try {
+    // The service checks consent and elapsed time under its lock, also for a tab that has missed a change.
+    await api("updates/check", {target:packs ? "packs" : "program", trigger});
+  } catch (error) {
+    if (trigger === "manual") toast(error.message, true);
+  } finally {
+    if (requestingChecks.get(packs) === trigger) {
+      requestingChecks.delete(packs);
+      if (!pendingPreferences.has(packs)) await refresh();
+      renderStatus();
+    }
+  }
+}
+
+function refreshUpdateTab() {
+  requestCheck(false, "open");
+  requestCheck(true, "open");
 }
 
 function preferenceChange(packs, phase, id, value) {
@@ -27,13 +81,13 @@ function preferenceChange(packs, phase, id, value) {
   else pendingPreferences.set(packs, {phase, id, since:Date.now()});
   if (packs) {
     galleryRequest++;
-    galleryState = {...galleryState, items:[], status:"waiting"};
+    galleryState = {...galleryState, items:[], status:"waiting", checked_at:null};
     if (phase === "saved") galleryState.preference = value;
     showPackSettings();
     if (packView) renderPackView();
   } else {
     updateRead++;
-    updateState = {...updateState, release:null, status:"waiting"};
+    updateState = {...updateState, release:null, status:"waiting", checked_at:null};
     if (phase === "saved") updateState.preference = value;
     renderUpdates();
   }
@@ -56,27 +110,30 @@ function renderUpdates() {
   checkbox.indeterminate = pendingPreferences.get(false)?.phase === "unknown";
   for (const control of [checkbox, $("#updates-offline"), $("#updates-enable")]) control.disabled = wantedUpdateChoice !== undefined;
   const release = configured && preference === true ? updateState.release : null;
-  notice.hidden = !release;
+  const program = renderProgram(release);
+  notice.hidden = !program && !release;
   const message = release ? t("updates_available", {version: release.version}) : "";
   const messageNode = $("#update-message");
   if (messageNode.textContent !== message) messageNode.textContent = message;
-  const link = $("#update-release");
-  if (release) link.href = release.url;
-  else link.removeAttribute("href");
+  $("#settings-update-links").hidden = !program && !release;
+  for (const link of $$("#update-release, #settings-update-release")) {
+    if (release) link.href = release.url;
+    else link.removeAttribute("href");
+  }
   const pending = pendingPreferences.get(false);
-  const install = $("#update-install");
   const size = release?.download_size;
   const available = window.whfmDesktop === true && window.whfmCanUpdate === true &&
     !pending && wantedUpdateChoice === undefined && !desktopOffline &&
     Number.isSafeInteger(size) && size > 0 && size <= 256 * 1024 * 1024;
-  install.hidden = !available;
-  if (available) install.href = "/desktop/update";
-  else install.removeAttribute("href");
-  $("#update-size").textContent = available ? packageSize(size) : "";
-  const statusNode = $("#update-status");
+  for (const install of $$("#update-install, #settings-update-install")) {
+    install.hidden = !available;
+    if (available) install.href = "/desktop/update";
+    else install.removeAttribute("href");
+    $("span:last-child", install).textContent = available ? packageSize(size) : "";
+  }
   const statusText = pending ? t(pending.phase === "unknown" ? "update_unconfirmed" : "updates_status_waiting")
-    : configured && preference === true ? message || t(`updates_status_${updateState.status}`) : "";
-  if (statusNode.textContent !== statusText) statusNode.textContent = statusText;
+    : program === "busy" ? "" : configured && preference === true ? message || t(`updates_status_${updateState.status}`) : "";
+  showCheck(false, updateState, statusText);
 }
 
 async function readUpdateStatus() {
@@ -126,7 +183,10 @@ async function startUpdates() {
   $("#updates-enable").onclick = () => saveUpdateChoice(true);
   $("#updates-offline").onclick = () => saveUpdateChoice(false);
   $("#update-settings input").onchange = event => saveUpdateChoice(event.target.checked);
+  $("#update-check-now").onclick = () => requestCheck(false, "manual");
+  $("#pack-update-check-now").onclick = () => requestCheck(true, "manual");
   await readUpdateStatus();
+  startProgram();
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) clearTimeout(updateTimer);
     else if (wantedUpdateChoice === undefined && updateState?.configured !== false) readUpdateStatus();

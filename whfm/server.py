@@ -43,6 +43,7 @@ class Server(ThreadingHTTPServer):
     def __init__(self, address, library=None):
         # Bind before opening (and possibly recovering or migrating) a library.
         self.library = None
+        self.program = None  # set where this copy can install a new version itself
         super().__init__(address, Handler)
         if library is not None:
             try:
@@ -224,11 +225,18 @@ class DesktopServer(Server):
             if self.library is not None:
                 self.library.creator_scan.cancel(closing=True)
                 self.library.rebuild.cancel(closing=True)
+                if self.program is not None:
+                    self.program.cancel()
             self.stopping.set()
 
     def shutdown(self):
         self.begin_shutdown()
         super().shutdown()
+
+    def workers(self):
+        library = self.library
+        return [worker for worker in (library.transfer.thread, *library.rebuild.threads, library.creator_scan.thread)
+                if worker is not None and worker.ident is not None]
 
     def server_close(self):
         self.begin_shutdown()
@@ -238,9 +246,10 @@ class DesktopServer(Server):
         try:
             super().server_close()  # ThreadingHTTPServer waits for our non-daemon handlers.
         finally:
-            for worker in (library.transfer.thread, *library.rebuild.threads, library.creator_scan.thread):
-                if worker is not None and worker.ident is not None:
-                    worker.join()
+            if self.program is not None:
+                self.program.stop()
+            for worker in self.workers():
+                worker.join()
             # A second accepted request may finish after a failed first job. Report
             # every recent failure that no page has acknowledged displaying.
             transfer = library.transfer
@@ -735,6 +744,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond({"app": "WHFM", "version": __version__, "state_dir": str(library.state_dir)})
             if url.path == "/api/updates":
                 return self.respond(self.server.updates.snapshot())
+            if url.path == "/api/program":
+                program = self.server.program
+                return self.respond(program.snapshot() if program else {"phase": "off"})
             if url.path == "/api/gallery/status":
                 status = self.server.pack_updates.snapshot()
                 items = status.pop("release") or []
@@ -793,6 +805,23 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             pass
         self.respond({"error": error}, status)
+
+    def program_update(self, action, body):
+        """The page says that an update is wanted and in which language to ask, nothing else. See program_update.py."""
+        program = self.server.program
+        if program is None or action not in ("start", "cancel", "restart"):
+            return self.respond({"error": "not_found"}, 404)
+        if action == "restart":
+            answer = program.accept_restart()
+            try:
+                return self.respond(answer)
+            finally:
+                self.server.begin_shutdown()
+        if action == "start":
+            program.start(body.get("language"))
+        else:
+            program.cancel()
+        self.respond(program.snapshot())
 
     def gallery_cover(self, query, data):
         values = parse_qs(query, keep_blank_values=True)
@@ -916,6 +945,8 @@ class Handler(BaseHTTPRequestHandler):
                             server.acknowledged.intersection_update(transfer.completed.keys() | {transfer.status["id"]})
                             server.acknowledged.add(job["id"])
                 return self.respond({})
+            if url.path.startswith("/api/program/"):
+                return self.program_update(url.path.removeprefix("/api/program/"), body)
             operation = None
             if url.path in ("/api/creators/scan", "/api/creators/cancel", "/api/settings"):
                 operation = body.get("operation_id")
@@ -1015,6 +1046,13 @@ class Handler(BaseHTTPRequestHandler):
                     raise LibraryError(OTHER_LIBRARY.get(route, "library_changed"))
                 if route == "/api/scan":
                     result = library.scan()
+                elif route == "/api/updates/check":
+                    target, trigger = body.get("target"), body.get("trigger")
+                    if target not in ("program", "packs") or trigger not in ("manual", "open"):
+                        raise LibraryError("invalid_request")
+                    checker = self.server.pack_updates if target == "packs" else self.server.updates
+                    checker.start_if_due(trigger)
+                    result = {}
                 elif route == "/api/settings":
                     if body.get("never_lookup") is False:
                         # A delayed permission from another tab must not undo a newer block.

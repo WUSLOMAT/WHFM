@@ -23,6 +23,8 @@ pin=${pin%$'\r'}
 [[ "$pin" == "Pillow=="<->.<->.<-> ]] || fail "WHFM needs the original requirements.txt from the ZIP."
 
 # Keep the default library, MCC, Reclaimer and Xbox cache under a separate test profile.
+# WHFM starts another copy with the HOME from before, which then adds the test profile itself.
+export WHFM_START_HOME="$HOME"
 export HOME="$HOME/Library/Application Support/WHFM Mac Test"
 export LOCALAPPDATA="$HOME/AppData/Local"
 print -ru2 -- "WHFM macOS preview. Use synthetic data only. Test home = $HOME"

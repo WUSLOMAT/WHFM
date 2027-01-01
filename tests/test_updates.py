@@ -255,6 +255,115 @@ class UpdateConsentTest(unittest.TestCase):
             at(3700 + 2 * 86400, 3, "offline")
             self.assertIsNone(checker.snapshot()["release"])
 
+    def test_update_clocks_cover_sleep_a_backwards_clock_and_the_ten_minute_tab_threshold(self):
+        fetch = mock.Mock(return_value=None)
+        checker = updates.UpdateCheck(REPOSITORY, True, fetch)
+        with mock.patch.object(updates, "time") as clock, mock.patch.object(updates, "wall_time") as wall:
+            def at(tick, now, trigger, calls):
+                clock.monotonic.return_value, wall.return_value = tick, now
+                checker.start_if_due(trigger)
+                self.wait_for(lambda: not checker.running)
+                self.assertEqual(fetch.call_count, calls, (tick, now, trigger))
+
+            at(100, 1000, "timer", 1)
+            self.assertEqual(checker.snapshot()["checked_at"], 1000)
+            at(101, 1600, "open", 1)
+            at(102, 1601, "open", 2)
+            at(103, 1602, "open", 2)
+            at(104, 1601 + 86400, "timer", 3)  # asleep for almost a day
+            at(105, 50, "timer", 3)  # wall clock was corrected
+            at(106, 51, "open", 3)
+            at(104 + 86400, 52, "timer", 4)
+            at(105 + 86400, 52, "timer", 4)
+            at(106 + 86400, 53, "manual", 5)
+            at(107 + 86400, 54, "manual", 5)
+            at(111 + 86400, 55, "manual", 6)
+            fetch.side_effect = OSError("offline")
+            at(116 + 86400, 60, "manual", 7)
+            self.assertEqual(checker.snapshot()["status"], "unavailable")
+            self.assertEqual(checker.snapshot()["checked_at"], 55)
+            at(126 + 86400, 659, "open", 7)
+            at(117 + 86400, 3659, "timer", 7)
+            at(118 + 86400, 3660, "timer", 8)
+
+    def test_a_failed_refresh_keeps_the_offer_and_time_until_a_success_or_opt_out(self):
+        for release in (RELEASE, [{"id":"pack", "version":2}]):
+            checker = updates.UpdateCheck(REPOSITORY, True, mock.Mock(side_effect=[release, OSError(), None]))
+            with mock.patch.object(updates, "wall_time", return_value=1000) as wall:
+                checker.start_if_due()
+                self.wait_for(lambda: not checker.running)
+                wall.return_value = 2000
+                checker.start_if_due("open")
+                self.wait_for(lambda: not checker.running)
+                snapshot = checker.snapshot()
+                self.assertEqual((snapshot["status"], snapshot["release"], snapshot["checked_at"], snapshot["failed"]),
+                                 ("available", release, 1000, True))
+                wall.return_value = 2600
+                checker.manual_after = 0
+                checker.start_if_due("open")
+                self.assertEqual(checker.fetch.call_count, 2)
+                wall.return_value = 2601
+                checker.start_if_due("open")
+                self.wait_for(lambda: not checker.running)
+                snapshot = checker.snapshot()
+                self.assertEqual((snapshot["status"], snapshot["release"], snapshot["checked_at"], snapshot["failed"]),
+                                 ("current", None, 2601, False))
+                checker.configure(False)
+                self.assertNotIn("checked_at", checker.snapshot())
+
+    def test_update_buttons_require_consent_and_cannot_start_concurrent_checks(self):
+        server = self.serve()
+        program = server.updates.fetch = mock.Mock(return_value=None)
+        packs = server.pack_updates.fetch = mock.Mock(return_value=[])
+
+        def request(target, trigger="manual"):
+            return self.api(server, "updates/check", {"target": target, "trigger": trigger})
+
+        for target in ("packs", "program"):
+            request(target)
+            request(target, "open")
+        for target, trigger in (("packs", "bad"), ("other", "open")):
+            with self.assertRaises(HTTPError) as caught:
+                request(target, trigger)
+            caught.exception.close()
+        program.assert_not_called()
+        packs.assert_not_called()
+        self.api(server, "settings", {"check_updates": True})
+        self.wait_for(lambda: not server.updates.running)
+        program.assert_called_once()
+        request("program", "open")
+        program.assert_called_once()
+        wait, release = threading.Event(), threading.Event()
+
+        def delayed(*args):
+            wait.set()
+            release.wait(8)
+            return RELEASE
+
+        program.side_effect = delayed
+        try:
+            request("program")
+            self.assertTrue(wait.wait(4))
+            self.assertTrue(self.api(server, "updates")["running"])
+            request("program")
+            request("program", "open")
+            self.api(server, "settings", {"check_pack_updates": True})
+            self.wait_for(lambda: not server.pack_updates.running)
+            request("packs")
+            self.wait_for(lambda: not server.pack_updates.running)
+            for _ in range(3):
+                request("packs")
+            self.assertEqual((program.call_count, packs.call_count), (2, 2))
+            status = self.api(server, "gallery/status")
+            self.assertGreater(status["checked_at"], 0)
+            self.assertGreater(status["retry_after"], 0)
+            self.api(server, "settings", {"check_updates": False})
+        finally:
+            release.set()
+        self.wait_for(lambda: not server.updates.running)
+        self.assertNotIn("checked_at", self.api(server, "updates"))
+        self.assertIsNone(self.api(server, "updates")["release"])
+
     def test_a_failed_disable_ends_the_wait_for_a_cancelled_first_check(self):
         checker = updates.UpdateCheck("Test/WHFM", True)
         checker.pause_for_disable()
@@ -269,6 +378,101 @@ class UpdateConsentTest(unittest.TestCase):
             check.start_if_due()
             self.assertFalse(check.snapshot()["configured"])
             fetch.assert_not_called()
+
+    @unittest.skipUnless(os.environ.get("WHFM_BROWSER_TESTS") == "1", "set WHFM_BROWSER_TESTS=1 for the update dialog test")
+    def test_browser_checks_program_and_pack_updates_separately_and_shows_local_time(self):
+        from playwright.sync_api import sync_playwright
+        server = self.serve()
+        program = server.updates.fetch = mock.Mock(return_value=None)
+        packs = server.pack_updates.fetch = mock.Mock(return_value=[])
+        url = f"http://127.0.0.1:{server.server_port}"
+        with sync_playwright() as playwright:
+            edge = Path(os.environ.get("WHFM_TEST_BROWSER", r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"))
+            browser = playwright.chromium.launch(headless=True, **({"executable_path": str(edge)} if edge.is_file() else {}))
+            page = browser.new_page(viewport={"width": 320, "height": 820}, timezone_id="America/Los_Angeles", locale="en-US")
+            page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(url + "/") else route.abort())
+            page.goto(url)
+            page.wait_for_function("() => updateState?.configured && galleryState?.configured")
+            page.click("#settings-button")
+            page.click("#tab-updates")
+            page.wait_for_function("!requestingChecks.size")
+            self.assertTrue(page.is_hidden("#update-check-now"))
+            self.assertTrue(page.is_hidden("#pack-update-check-now"))
+            program.assert_not_called()
+            packs.assert_not_called()
+            page.check("#update-settings input")
+            page.wait_for_function("updateState?.checked_at && !updateState.running")
+            self.assertIn("Last checked", page.inner_text("#update-status"))
+            self.assertTrue(page.is_hidden("#pack-update-check-now"))
+            page.check("#pack-update-settings input")
+            page.wait_for_function("galleryState?.checked_at && !galleryState.running")
+            page.click("#tab-design")
+            page.click("#tab-updates")
+            page.wait_for_function("!requestingChecks.size")
+            self.assertEqual((program.call_count, packs.call_count), (1, 1))
+            with server.updates.lock:
+                server.updates.attempted_at -= 601
+            program.return_value = RELEASE
+            page.click("#tab-design")
+            # The checkbox is still off in this tab, but another one already enabled it.
+            page.evaluate("() => {updateState.preference=false; renderUpdates();}")
+            page.click("#tab-updates")
+            page.wait_for_function("updateState?.release && !updateState.running")
+            self.assertEqual((program.call_count, packs.call_count), (2, 1))
+            self.assertIn(RELEASE["version"], page.inner_text("#update-status"))
+            self.assertEqual(page.get_attribute("#settings-update-release", "href"), RELEASE["url"])
+            page.wait_for_selector('#update-check-now[aria-disabled=false]', timeout=12000)
+            ready = threading.Event()
+            def slow_catalog(_):
+                ready.wait(10)
+                return []
+            packs.side_effect = slow_catalog
+            try:
+                page.focus("#pack-update-check-now")
+                page.keyboard.press("Enter")
+                page.wait_for_function("galleryState.running")
+                self.assertEqual(page.evaluate("document.activeElement.id"), "pack-update-check-now")
+                self.assertIn("Checking…", page.inner_text("#pack-update-status"))
+                self.assertTrue(page.is_disabled("#pack-update-check-now"))
+                self.assertTrue(page.is_enabled("#update-check-now"))
+            finally:
+                ready.set()
+            program.side_effect = OSError("no connection")
+            previous = page.evaluate("updateState.checked_at")
+            page.click("#update-check-now")
+            page.wait_for_function("updateState.failed && !updateState.running")
+            self.assertEqual(page.evaluate("updateState.checked_at"), previous)
+            self.assertEqual(page.get_attribute("#settings-update-release", "href"), RELEASE["url"])
+            self.assertIn(RELEASE["version"], page.inner_text("#update-status"))
+            self.assertTrue(page.is_disabled("#update-check-now"))
+            self.assertIn("GitHub could not be checked", page.inner_text("#update-status"))
+            page.wait_for_selector('#update-check-now[aria-disabled=false]', timeout=12000)
+            page.wait_for_selector('#pack-update-check-now[aria-disabled=false]', timeout=12000)
+            self.assertEqual((program.call_count, packs.call_count), (3, 2))
+            for language in fixtures.whfm_texts.languages():
+                values = page.evaluate("""code => {
+                    lang = code;
+                    translatePage();
+                    const yesterday = new Date();
+                    yesterday.setDate(yesterday.getDate()-1);
+                    yesterday.setHours(12,5,0,0);
+                    updateState.checked_at = yesterday.getTime()/1000;
+                    galleryState.checked_at = Date.now()/1000;
+                    renderUpdates();
+                    showPackSettings();
+                    const expected = date => t("update_checked_at", {time:date});
+                    return [$('#update-status').textContent.endsWith(expected(yesterday.toLocaleString(lang, {dateStyle:'medium',timeStyle:'short'}))),
+                      $('#pack-update-status').textContent.endsWith(expected(new Date(galleryState.checked_at*1000).toLocaleString(lang, {timeStyle:'short'}))),
+                      $('#panel-updates').scrollWidth <= $('#panel-updates').clientWidth + 1,
+                      $('#update-check-now').innerText === t('update_check_now')];
+                }""", language["code"])
+                self.assertEqual(values, [True]*4, language["code"])
+            page.uncheck("#update-settings input")
+            page.wait_for_function("updateState.preference === false")
+            self.assertTrue(page.is_hidden("#update-check-now"))
+            self.assertEqual(page.inner_text("#update-status"), "")
+            self.assertTrue(page.is_visible("#pack-update-check-now"))
+            browser.close()
 
     @unittest.skipUnless(os.environ.get("WHFM_BROWSER_TESTS") == "1", "set WHFM_BROWSER_TESTS=1 for the update dialog test")
     def test_browser_choice_persists_and_release_link_appears_only_after_opt_in(self):
@@ -309,6 +513,9 @@ class UpdateConsentTest(unittest.TestCase):
                 page.locator("#update-settings input").check()
                 page.locator("#update-notice").wait_for()
                 self.assertEqual(page.locator("#update-release").get_attribute("href"), RELEASE["url"])
+                self.assertEqual(page.locator("#settings-update-release").get_attribute("href"), RELEASE["url"])
+                self.assertLess(page.locator("#update-release").bounding_box()["y"], 600)
+                self.assertTrue(page.is_visible("#settings-update-release"))
                 self.assertIn(RELEASE["version"], page.locator("#update-message").inner_text())
                 install = page.locator("#update-install")
                 self.assertTrue(install.is_hidden())
@@ -318,6 +525,8 @@ class UpdateConsentTest(unittest.TestCase):
                 page.evaluate("() => { window.whfmCanUpdate=true; renderUpdates(); }")
                 self.assertTrue(install.is_visible())
                 self.assertEqual(install.get_attribute("href"), "/desktop/update")
+                self.assertEqual(page.get_attribute("#settings-update-install", "href"), "/desktop/update")
+                self.assertTrue(page.is_visible("#settings-update-install"))
                 self.assertTrue(page.locator("#update-size").text_content())
                 page.evaluate("() => { delete updateState.release.download_size; renderUpdates(); }")
                 self.assertTrue(install.is_hidden())
@@ -330,6 +539,8 @@ class UpdateConsentTest(unittest.TestCase):
                 page.locator("#update-notice").wait_for(state="hidden")
                 page.wait_for_function("updateState?.preference === false && wantedUpdateChoice === undefined")
                 self.assertIsNone(page.locator("#update-release").get_attribute("href"))
+                self.assertIsNone(page.get_attribute("#settings-update-release", "href"))
+                self.assertTrue(page.is_hidden("#settings-update-links"))
                 self.assertTrue(install.is_hidden())
                 self.assertIsNone(install.get_attribute("href"))
                 fetch.assert_called_once()

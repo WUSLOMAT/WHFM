@@ -1,7 +1,11 @@
 """Run the macOS starter with private folders and a stand-in for the browser."""
 
+from contextlib import contextmanager
+import hashlib
 from http.client import HTTPConnection
+from io import BytesIO
 import json
+import os
 from pathlib import Path
 import shutil
 import signal
@@ -11,6 +15,38 @@ import sys
 import tempfile
 import time
 import unittest
+from urllib.request import Request, urlopen
+from zipfile import ZipFile, ZipInfo
+
+NEW = "98.7.6"
+# Imported by WHFM in place of the browser. The release comes from files, and a script answers in place of the dialog of macOS.
+STAND_IN = '''
+from email.message import Message
+from io import BytesIO
+import json
+import os
+from pathlib import Path
+from urllib.error import HTTPError
+from whfm import program_update, updates
+
+def open(url):
+    print("BROWSER", url, flush=True)
+    return True
+
+class GitHub:
+    def __init__(self, *handlers):
+        pass
+    def open(self, request, timeout):
+        url, data = request.full_url, Path(os.environ["TEST_RELEASE"])
+        if url.startswith("https://github.com/"):
+            headers = Message()
+            headers["Location"] = "https://release-assets.githubusercontent.com/made-up"
+            raise HTTPError(url, 302, "Found", headers, BytesIO())
+        return BytesIO((data / ("release.json" if url.startswith("https://api.github.com/") else "release.zip")).read_bytes())
+
+program_update.DIALOG = os.environ["TEST_DIALOG"]
+program_update.build_opener = updates.build_opener = GitHub
+'''
 
 
 @unittest.skipUnless(sys.platform == "darwin", "macOS source launcher")
@@ -160,6 +196,101 @@ class MacStartTest(unittest.TestCase):
             return response.read()
         finally:
             connection.close()
+
+    @contextmanager
+    def service(self, *arguments):
+        """start.command in the foreground, until Ctrl+C ends it without an error."""
+        child = subprocess.Popen([self.start, "--port", str(self.port), *arguments], cwd=self.root, env=self.env,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
+        try:
+            yield child
+            child.send_signal(signal.SIGINT)
+            output, error = child.communicate(timeout=20)
+            self.assertEqual(child.returncode, 0, error)
+            self.output = output
+        finally:
+            if child.poll() is None:
+                child.kill()
+                print(*child.communicate(), sep="\n")
+
+    def wait_for(self, path, accept, child, seconds):
+        deadline = time.monotonic() + seconds
+        answer = None
+        while time.monotonic() < deadline:
+            self.assertIsNone(child.poll(), "WHFM ended")
+            try:
+                answer = json.loads(self.get(path))
+                if accept(answer):
+                    return answer
+            except OSError:
+                pass
+            time.sleep(0.1)
+        self.fail(f"{path}: {answer}")
+
+    def post(self, path, **body):
+        with urlopen(Request(f"http://127.0.0.1:{self.port}{path}", json.dumps(body).encode(), {"Content-Type": "application/json"}), timeout=30) as response:
+            return json.load(response)
+
+    def test_an_update_replaces_the_process_and_the_old_starter_opens_it_later(self):
+        from whfm import __version__
+        from whfm.distribution import PROGRAM
+        source, app = Path(__file__).resolve().parents[1], self.start.parent
+        for folder in ("whfm", "web"):  # real copies, as WHFM looks for its own folder
+            (app / folder).unlink()
+            shutil.copytree(source / folder, app / folder, ignore=shutil.ignore_patterns("__pycache__"))
+        (app / "webbrowser.py").write_text(STAND_IN, encoding="utf-8")
+        self.interpreter()
+        release = self.root / "release"
+        release.mkdir()
+        stream = BytesIO()
+        with ZipFile(stream, "w") as archive:
+            for name in PROGRAM:
+                data = (source / name).read_bytes()
+                if name == "whfm/__init__.py":
+                    data = data.replace(__version__.encode(), NEW.encode())
+                info = ZipInfo(name)
+                info.external_attr = (0o100755 if name == "start.command" else 0) << 16
+                archive.writestr(info, data)
+        package, name = stream.getvalue(), f"WHFM-{NEW}.zip"
+        (release / "release.zip").write_bytes(package)
+        (release / "release.json").write_text(json.dumps({"tag_name": "v" + NEW, "draft": False, "prerelease": False, "assets": [
+            {"name": name, "state": "uploaded", "size": len(package), "digest": "sha256:" + hashlib.sha256(package).hexdigest(),
+             "browser_download_url": f"https://github.com/WUSLOMAT/WHFM/releases/download/v{NEW}/{name}"}]}))
+        dialog = self.root / "dialog"
+        dialog.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$TEST_RELEASE/asked"\necho yes\n')
+        dialog.chmod(0o755)
+        # The new copy has no stand-in. Its own check of GitHub ends at a closed port.
+        self.env.update(TEST_RELEASE=str(release), TEST_DIALOG=str(dialog), https_proxy="http://127.0.0.1:9", no_proxy="127.0.0.1")
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            self.port = probe.getsockname()[1]
+        new = self.root / f"WHFM-{NEW}"
+        with self.service() as child:
+            self.wait_for("/api/health", lambda health: health["version"] == __version__, child, 30)
+            before = json.loads(self.get("/api/state"))
+            self.post("/api/settings", archive=before["archive"], check_updates=True, language="fr")
+            self.wait_for("/api/updates", lambda state: state["status"] == "available", child, 15)
+            self.assertEqual(self.post("/api/program/start", language="en")["phase"], "confirm")
+            state = self.wait_for("/api/program", lambda state: state["phase"] in ("ready", "failed"), child, 120)
+            self.assertEqual(state, {"phase": "ready", "version": NEW, "folder": str(new)})
+            self.assertIn(str(new), (release / "asked").read_text())
+            self.assertFalse((app / "newer-version.txt").exists())  # only a running copy is named there
+            self.post("/api/program/restart")
+            health = self.wait_for("/api/health", lambda health: health["version"] == NEW, child, 60)
+            after = json.loads(self.get("/api/state"))
+            self.assertEqual(after["archive"], before["archive"])
+            self.assertEqual((after["settings"]["language"], after["settings"]["mcc_root"]), ("fr", before["settings"]["mcc_root"]))
+            self.assertEqual(Path(health["state_dir"]), self.root / "Library/Application Support/WHFM Mac Test/AppData/Local/WHFM")
+            self.wait_for("/api/health", lambda health: (app / "newer-version.txt").exists(), child, 10)
+        self.assertEqual((app / "newer-version.txt").read_text(), new.name + "\n")
+        self.assertNotIn("BROWSER", self.output.partition("Starting WHFM")[2])
+        self.assertTrue(os.access(new / "start.command", os.X_OK))
+        for arguments, version in ((["--no-browser"], NEW), (["--no-browser", "--this-version"], __version__)):
+            with self.subTest(arguments=arguments), self.service(*arguments) as child:
+                self.assertEqual(self.wait_for("/api/health", lambda health: True, child, 40)["version"], version)
+        shutil.rmtree(new)
+        with self.service("--no-browser") as child:
+            self.assertEqual(self.wait_for("/api/health", lambda health: True, child, 30)["version"], __version__)
 
     def test_start_reuse_and_stop(self):
         self.interpreter()

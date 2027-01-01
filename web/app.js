@@ -2728,6 +2728,7 @@ function syncSettingsControls() {
 }
 function showTab(name) {
   closeFieldMenu(false);
+  if (name === "updates" && $("#panel-updates").hidden) refreshUpdateTab();
   $$("#settings-form [data-tab]").forEach(tab => { const on = tab.dataset.tab === name; tab.setAttribute("aria-selected", String(on)); tab.tabIndex = on ? 0 : -1; });
   $$("#settings-form > .tab-panels > .tab-panel").forEach(panel => { panel.hidden = panel.id !== `panel-${name}`; });
   $("#settings-actions").hidden = !["mcc", "images"].includes(name);
