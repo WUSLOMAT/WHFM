@@ -964,6 +964,100 @@ class ShareTest(unittest.TestCase):
                 return json.load(response)
         return server, url, post
 
+    def test_direct_variants_use_the_same_preview_and_keep_download_bytes_only_locally(self):
+        from urllib.error import HTTPError
+        server, _, post = self.sharing_server()
+        plain = fixtures.sample("Fort", map_id=300)
+        downloaded = fixtures.download(plain, 8)
+        files = [downloaded, self.first, b"broken", plain, fixtures.sample_gametype("Duel"), fixtures.sample_odst(),
+                 fixtures.sample_halo2(), fixtures.sample_game("HaloReach"), fixtures.sample_game("Halo2A"),
+                 fixtures.sample_game("Halo4"), fixtures.sample("Trailer") + b"unexpected", fixtures.sample_base_map()]
+        kinds = ["gametype" if index in (4, 5, 6) else "map" for index in range(len(files))]
+        rows = [dict(kind=kind, size=len(data), game=None) for data, kind in zip(files, kinds)]
+        raw = b"".join(files)
+
+        def preview(session):
+            issued = post("import/check", session=session, size=len(raw), variants=rows)
+            return post("import/preview", raw, session=session, **issued)
+
+        before = self.library.state()["entries"]
+        draft = preview("cancel")
+        self.assertEqual(self.library.state()["entries"], before)
+        self.assertEqual(draft["variants"]["indices"], [0, 1, 4, 5, 6, 7, 8, 9])
+        self.assertEqual([row["game"] for row in draft["items"]],
+                         ["Halo3", "Halo3", "Halo3", "Halo3ODST", "Halo2", "HaloReach", "Halo2A", "Halo4"])
+        self.assertEqual([s["reason"] for s in draft["variants"]["skipped"]],
+                         ["export_unknown", "import_duplicate", "export_unknown", "export_unknown"])
+        self.assertEqual(draft["variants"]["entries"][0]["map"]["file"], "construct")
+        self.assertTrue(draft["items"][1]["known"])
+        self.assertEqual((draft["new"], draft["known"]), (7, 1))
+        with server.import_lock:
+            temp = server.pending_import[1].data
+            temp.seek(0)
+            internal = temp.read()
+        post("import/discard", id=draft["id"])
+        self.assertTrue(temp.closed)
+        self.assertEqual(self.library.state()["entries"], before)
+        # A regular data ZIP still refuses the download record, even this exact private ZIP.
+        with self.assertRaises(HTTPError) as caught:
+            post("import/preview", internal)
+        with caught.exception as response:
+            self.assertEqual(json.load(response)["error"], "import_invalid")
+        applied = post("import/apply", id=preview("keep")["id"])
+        fort = next(e for e in applied["entries"] if e["metadata"]["name"] == "Fort")
+        self.assertEqual(Path(fort["originals"][0]["path"]).read_bytes(), downloaded)
+        self.assertEqual(next(e for e in applied["entries"] if e["id"] == self.ids["Castle"])["notes"], "PrivateNote")
+        self.assertFalse(preview("repeat")["changes"])
+        with ZipFile(BytesIO(self.data_zip(self.export(selection=[fort["id"]])))) as archive:
+            self.assertEqual(archive.read("files/1.mvar"), plain)
+
+    def test_direct_variants_require_a_game_only_for_real_ambiguity_and_recheck_it(self):
+        from unittest.mock import patch
+        from whfm import package
+        server, _, post = self.sharing_server()
+        data = fixtures.sample("Choose")
+
+        def preview(session, game):
+            rows = [dict(kind="map", size=len(data), game=game)]
+            issued = post("import/check", session=session, size=len(data), variants=rows)
+            return post("import/preview", data, session=session, **issued)
+
+        matches = package.variant_games(data, "map")
+        self.assertEqual(list(matches), ["Halo3"])
+        with patch.object(package, "variant_games", return_value={**matches, "Halo4": {}}):
+            for game in (None, "Halo2"):
+                result = preview(str(game), game)
+                self.assertEqual(result["variants"]["choices"], [{"index": 0, "games": ["Halo3", "Halo4"]}])
+                self.assertNotIn("id", result)
+            chosen = preview("chosen", "Halo3")
+        self.assertEqual(chosen["items"][0]["game"], "Halo3")
+        post("import/cancel", session="chosen")
+        self.assertIsNone(server.pending_import)
+
+    def test_direct_variants_reject_invalid_sizes_and_cancelled_tickets(self):
+        from urllib.error import HTTPError
+        from whfm import sharing
+        server, _, post = self.sharing_server()
+        data = fixtures.sample("Not committed")
+        row = dict(kind="map", size=len(data), game=None)
+        for rows in ([], [dict(row, size=True)], [dict(row, size=1)], [dict(row, kind="film")],
+                     [dict(row, size=sharing.MAX_ORIGINAL + 1)], [dict(row, game="unknown")]):
+            with self.assertRaises(HTTPError) as caught:
+                post("import/check", session="rejected", size=len(data), variants=rows)
+            caught.exception.close()
+        issued = post("import/check", session="stale", size=len(data), variants=[row])
+        post("import/cancel", session="stale")
+        with self.assertRaises(HTTPError) as caught:
+            post("import/preview", data, session="stale", **issued)
+        with caught.exception as response:
+            self.assertEqual(json.load(response)["error"], "import_expired")
+        for bad in (b"unreadable", fixtures.sample_gametype(), fixtures.sample_film(), fixtures.sample("Changed") + b"bad"):
+            issued = post("import/check", session="bad", size=len(bad), variants=[dict(row, size=len(bad))])
+            preview = post("import/preview", bad, session="bad", **issued)
+            self.assertNotIn("id", preview)
+            self.assertEqual(preview["variants"]["skipped"], [{"index": 0, "reason": "export_unknown"}])
+        self.assertIsNone(server.pending_import)
+
     def test_import_preflight_checks_library_and_space(self):
         from unittest.mock import patch
         from urllib.error import HTTPError

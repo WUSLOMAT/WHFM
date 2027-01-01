@@ -467,15 +467,16 @@ class Plan:
         self.large_files[row["id"]] = expected, whole
         return expected, whole
 
-    def large_wanted(self, row, path):
+    def large_wanted(self, row, path, absent):
         """Whether a known picture takes the package's large view: it came small from a package, or its own large file is gone
-        or broken. Everything else stays as it is, whatever the package says: a whole picture of one's own is never replaced."""
+        or broken. Everything else stays as it is, whatever the package says: a whole picture of one's own is never replaced.
+        absent: its card file is gone or broken. A narrow picture has one file for every size, and then all of it is gone."""
         relative = row["relative_path"]
         if path not in self.source.large:
             return False
         if relative == row["thumbnail_path"]:
             # WHFM keeps a checksum in screenshot_files for what it made itself, and none for what came small from a package.
-            return (row["filename"] == "preview.webp" and not row["kept_original"] and relative not in self.picture_files[row["id"]]
+            return absent or (row["filename"] == "preview.webp" and not row["kept_original"] and relative not in self.picture_files[row["id"]]
                     and max(row["width"] or 0, row["height"] or 0) <= sharing.SMALL_EDGE)
         _, whole = self.large_file(row)
         if whole is None:
@@ -613,7 +614,7 @@ class Plan:
                 self.add("INSERT OR IGNORE INTO screenshot_previews VALUES (?, ?)", saved, digest)
                 self.summary["pictures"] += 1
             for row, absent in enlarge[path]:
-                if row["id"] not in enlarged and self.large_wanted(row, path):
+                if row["id"] not in enlarged and self.large_wanted(row, path, absent):
                     enlarged.add(row["id"])
                     self.add_large(key, path, row)
                     self.summary["pictures"] += not absent
@@ -647,8 +648,8 @@ class Plan:
             row = existing.get((kind, name.casefold()))
             # A pack never touches somebody's own folder that only has the same name. One of its maps in there says that it is
             # the same folder, as after importing that map alone: then the new ones join it. An empty one holds nothing to protect.
-            if (self.pack and row and row["id"] in assigned.values()
-                    and not any(assigned.get(self.ids[n]) == row["id"] for n in folder["entries"])):
+            filled = self.pack and row and row["id"] in assigned.values()  # then its color and picture stay as well
+            if filled and not any(assigned.get(self.ids[n]) == row["id"] for n in folder["entries"]):
                 self.conflict(name, "folder")
                 continue
             key = row["id"] if row else self.source.key("folder", index)
@@ -676,7 +677,7 @@ class Plan:
                 self.add("INSERT INTO folders VALUES (?, ?, ?, ?)", key, kind, name, self.source.date)
                 for game in games:
                     self.add("INSERT INTO folder_games VALUES (?, ?)", key, game)
-            if color and not (self.pack and row):
+            if color and not filled:
                 if not row or not row["color"]:
                     self.add("INSERT INTO folder_details VALUES (?, '', ?) ON CONFLICT(folder_id) DO UPDATE SET color=excluded.color", key, color)
                 elif color != row["color"]:
@@ -688,13 +689,14 @@ class Plan:
             cover = folder["cover"]
             if cover is None:
                 continue
-            if self.pack and row:
+            old = row and row["cover_id"]
+            lost = old and not (self.root / f"folder-images/{old}.webp").is_file()
+            if filled and not lost:
                 self.source.advance(2 if cover in self.source.large else 1)
                 continue
             # A folder has one file for its picture, so the large view takes the small one's place.
             view = self.source.large.get(cover, cover)
-            old = row and row["cover_id"]
-            if old and not self.small_cover(old, cover, view):
+            if old and not lost and not self.small_cover(old, cover, view):
                 wanted = {self.source.files[cover].digest, self.source.files[view].digest}
                 if matches_picture(self.root, [f"folder-images/{old}.webp"], wanted) not in wanted:
                     self.conflict(name, "cover")
@@ -704,7 +706,7 @@ class Plan:
                 if old:
                     self.add("INSERT OR IGNORE INTO retired_covers VALUES (?)", old)
                     self.add("UPDATE folder_covers SET cover_id=? WHERE folder_id=?", cover_id, key)
-                    self.summary["enlarged"] += 1
+                    self.summary["enlarged"] += not lost
                 else:
                     self.add("INSERT INTO folder_covers VALUES (?, ?)", key, cover_id)
                 self.summary["pictures"] += 1
@@ -728,17 +730,21 @@ class Plan:
             maps = {key for key, metadata in self.db.execute("SELECT id, metadata FROM entries WHERE id IN (SELECT entry_id FROM entry_labels)")
                     if json.loads(metadata).get("kind", "map") == "map"}
             on_maps = {label for label, entry in present if entry in maps}
-        if self.source.gallery_label is not None:
-            labels = [{**self.source.gallery_label, "entries": [1]}]
+        extra = self.source.gallery_label
+        if extra is not None and extra["name"].casefold() not in {label["name"].casefold() for label in labels}:
+            labels = [*labels, {**extra, "entries": [1]}]
         for label in labels:
             name = label["name"]
             self.summary["names"].append(name)
             local = existing.get(name.casefold())
             if self.pack:
                 # As with folders: the new ones join a label of this name that a map of the pack already has, or that no map
-                # has yet, as after importing a game type of the same list alone.
+                # has yet, as after importing a game type of the same list alone. A list is somebody's own selection. A label
+                # that is none only describes, and two packs can share it, so the new ones always get that.
                 has = {n for n in label["entries"] if local and (local["id"], self.ids[n]) in present}
-                if local and local["id"] in on_maps and not any(self.source.manifest["entries"][n - 1]["kind"] == "map" for n in has):
+                describes = local and local["id"] in plain and not label.get("as_list", True)
+                if (local and not describes and local["id"] in on_maps
+                        and not any(self.source.manifest["entries"][n - 1]["kind"] == "map" for n in has)):
                     self.conflict(name, "label")
                     continue
                 numbers = [n for n in label["entries"] if not self.summary["items"][n - 1]["known"]]
@@ -758,7 +764,7 @@ class Plan:
                 self.add("INSERT INTO labels VALUES (?, ?, ?)", key, name, self.source.date)
                 if not as_list:
                     self.add("INSERT INTO plain_labels VALUES (?)", key)
-            if self.source.gallery_label is not None:
+            if extra is not None and name.casefold() == extra["name"].casefold():
                 self.summary["gallery_label"] = {"name": local["name"] if local else name,
                                                  "as_list": key not in plain if local else as_list}
             for n in label["entries"]:
@@ -2994,11 +3000,11 @@ def write(root, relative, member, staging):
 class Import:
     """Preview keeps the exact validated bytes and locally generated IDs until confirmation or cancellation."""
 
-    def __init__(self, library, archive, data, progress=lambda count, total: None, *, check=lambda: None, gallery_label=None):
+    def __init__(self, library, archive, data, progress=lambda count, total: None, *, check=lambda: None, gallery_label=None, downloads=None):
         self.check = check
         self.progress = progress
         self.data = data
-        self.manifest, self.files, self.pictures, self.zip = package.unpack(data, progress, check)
+        self.manifest, self.files, self.pictures, self.zip = package.unpack(data, progress, check, downloads=downloads)
         self.large = self.manifest.get("large", {})  # the large view of a small picture, by their names in the ZIP
         try:
             self.gallery_label = gallery_label
@@ -3034,7 +3040,7 @@ class Import:
                 self.check_reused(library.archive)
                 with library.db() as db:
                     db.execute("BEGIN")
-                    plan = Plan(library, db, self)
+                    plan = self.planned(db)
             self.summary, self.sql, self.writes = plan.summary, plan.sql, plan.writes
             self.repairs, self.copy_sql = plan.repairs, plan.copy_sql
             self.preview = dict(self.summary)
@@ -3043,6 +3049,13 @@ class Import:
             if self.writes:
                 sharing.check_space(plan.root, self.preview["added_size"])
             self.check_reused(plan.root)
+
+    def planned(self, db):
+        """Each picture of the ZIP counts once here, also where nothing is to be done with it, as in an edition already there."""
+        end = self.processed + len(self.pictures)
+        plan = Plan(self.library, db, self)
+        self.advance(end - self.processed)
+        return plan
 
     def added_size(self, root):
         size = sum(self.files[name].size for name in self.writes.values())
@@ -3185,7 +3198,7 @@ class Import:
                     self.check_reused(root)
                     with self.library.db() as db:
                         db.execute("BEGIN IMMEDIATE")
-                        checked = Plan(self.library, db, self)
+                        checked = self.planned(db)
                         if (checked.summary != self.summary or checked.sql != self.sql or
                                 checked.writes != self.writes or checked.repairs != self.repairs or checked.copy_sql != self.copy_sql):
                             raise LibraryError("import_expired")

@@ -236,13 +236,30 @@ function filmLine(meta) {
   const line = FILM_LINES.map(form => meta.description.match(form)).find(Boolean);
   return line ? [line[1], line[2]] : null;
 }
+// Variants that come with MCC have only the name of one of its texts as their description ("$H1_GVAR_SLAYER_DESC"). MCC's ID of
+// a text is the CRC-32 of its name in capitals: checked with the names in MCC's DBG_LBL_Global.bin, 9060 of 9099 are right.
+function gameTextKey(name) {
+  let id = -1;
+  for (const letter of name.toUpperCase()) {
+    id ^= letter.charCodeAt(0) << 24;
+    for (let bit = 0; bit < 8; bit++) id = id << 1 ^ (id < 0 ? 0x04c11db7 : 0);
+  }
+  return "mcc.G:" + (id >>> 0).toString(16).toUpperCase().padStart(8, "0");
+}
+// MCC's text for such a name, or none where there is no text for it. Everything else is somebody's own description.
+function ownDescription(text) {
+  const name = (text || "").match(/^\s*\$([a-z][\w-]*_[\w-]+)\s*$/i)?.[1];
+  if (!name) return text;
+  const key = gameTextKey(name), known = t(key);
+  return known === key ? "" : known;
+}
 function descriptionOf(meta) {
   if (isPlaylist(meta)) {  // "3 games · 20 s vote", and how many were not found only when some were not
     const unfound = unfoundGames(meta);
     return [counted("playlist_games", (meta.rotation || []).length), meta.vote_seconds != null ? t("playlist_vote", {seconds: meta.vote_seconds}) : "",
       unfound ? counted("playlist_not_found", unfound) : ""].filter(Boolean).join(" · ");
   }
-  if (!isFilm(meta) || !meta.description) return meta.description;
+  if (!isFilm(meta) || !meta.description) return ownDescription(meta.description);
   const readable = text => text.replace(/\$GT_\w+/g, name => filmTitle(name));
   const line = filmLine(meta), map = meta.map || {};
   const names = [map.file, ...Object.values(dictionaries).map(texts => texts[map.key])];
@@ -388,7 +405,7 @@ function errorText(code, values = {}) {
   if (t(`error_${code}`) === `error_${code}`) return t("error_generic");
   // The service names the folder as it is now, also to a page that has not heard of it.
   if (code === "scan_incomplete" && values.unreadable_folders?.length) return foldersUnread(values.unreadable_folders);
-  if (["file_access", "import_expired", "import_occupied", "share_space"].includes(code) && values.path) return `${t("error_" + code)}\n${values.path}`;
+  if (["archive_changed", "file_access", "import_expired", "import_occupied", "share_space"].includes(code) && values.path) return `${t("error_" + code)}\n${values.path}`;
   if (code === "trash_unavailable") return t("error_trash_unavailable", {reason: t(`trash_reason_${values.reason || "no_bin"}`)});
   return t(`error_${code}`, code === "target_full" ? limitValues(values) : values);
 }
@@ -409,7 +426,15 @@ function creatorInfo(item) {
   if (written && (!meta.xuid || known?.status === "not_found" && written.toLowerCase() !== "bungie")) return {name: written, key: "creator_file"};
   return {name: "", key: "creator"};
 }
-function imageURL(shot, size = "gr") { return `/api/image/${shot.id}?size=${size}`; }
+function shotName(shot, index) {
+  return shot.unnamed ? t("version_picture_number", {number:index + 1}) : shot.filename;
+}
+function imageURL(shot, size = "gr") {
+  // An import can replace the file while the old image is still on the page under the same ID.
+  const path = size === "480" ? shot.thumbnail_path : shot.relative_path;
+  const file = path?.split(/[\\/]/).pop();
+  return `/api/image/${shot.id}?size=${size}` + (file ? `&v=${encodeURIComponent(file)}` : "");
+}
 function cardPicture(entry) { return entry?.screenshots.find(shot => shot.thumbnail_available !== false); }
 function largestImage(shot) {
   if (shot.large_available !== false) return "gr";
@@ -1895,7 +1920,7 @@ function renderDetail() {
     ${canBeLabeled(item) && shown(2) ? `<div class="label-row"><button id="edit-labels" type="button" class="button secondary small">${escapeHTML(t("labels"))}</button>${labelBadges(entry)}</div>` : ""}
     ${meta.metadata_status !== "read" ? `<p class="notice">${escapeHTML(t("unknown_format"))}</p>` : ""}${meta.unknown_trailer && shown(5) ? `<p class="muted">${escapeHTML(t("unknown_trailer"))}</p>` : ""}
     ${description ? `<p class="field-label">${escapeHTML(t("description_heading"))}</p><p class="description">${escapeHTML(description)}</p>` : ""}${entry?.notes ? `<p class="note">${escapeHTML(entry.notes)}</p>` : ""}${metadataHTML}${rulesHTML(item)}${rotation}${players}
-    ${entry ? `<section class="detail-section"><div class="section-heading"><h3>${escapeHTML(t("screenshots"))} <span class="muted">(${entry.screenshots.length})</span></h3><button id="add-screenshots" class="button secondary small">${escapeHTML(t("add_screenshots"))}</button></div><input id="image-input" type="file" accept="${IMAGE_TYPES.join(",")},.avif,.bmp,.tif,.tiff" multiple hidden><div class="screenshots">${entry.screenshots.map((s, index, shots) => `<div class="shot" draggable="${shots.length > 1}" data-shot="${s.id}"><button class="shot-open" data-shot="${s.id}" aria-label="${escapeHTML(s.filename)}">${picture(s, ["480", "960"], "200px", largestImage(s) || "480", `alt="${escapeHTML(s.filename)}" decoding="async"`)}</button><button class="icon-button shot-remove" data-shot="${s.id}" aria-label="${escapeHTML(t("remove_image"))}">${CLOSE_ICON}</button>${shots.length > 1 ? `<div class="shot-move">${index > 0 ? `<button type="button" class="icon-button shot-left" data-shot="${s.id}" aria-label="${escapeHTML(t("move_left"))}">${LEFT_ICON}</button>` : ""}${index < shots.length - 1 ? `<button type="button" class="icon-button shot-right" data-shot="${s.id}" aria-label="${escapeHTML(t("move_right"))}">${RIGHT_ICON}</button>` : ""}</div>` : ""}</div>`).join("")}</div><p id="upload-status" class="muted" aria-live="polite"></p><div class="drop-zone">${escapeHTML(t("drop_images"))}</div></section>
+    ${entry ? `<section class="detail-section"><div class="section-heading"><h3>${escapeHTML(t("screenshots"))} <span class="muted">(${entry.screenshots.length})</span></h3><button id="add-screenshots" class="button secondary small">${escapeHTML(t("add_screenshots"))}</button></div><input id="image-input" type="file" accept="${IMAGE_TYPES.join(",")},.avif,.bmp,.tif,.tiff" multiple hidden><div class="screenshots">${entry.screenshots.map((s, index, shots) => `<div class="shot" draggable="${shots.length > 1}" data-shot="${s.id}"><button class="shot-open" title="${escapeHTML(shotName(s, index))}" data-shot="${s.id}" aria-label="${escapeHTML(shotName(s, index))}">${picture(s, ["480", "960"], "200px", largestImage(s) || "480", `alt="${escapeHTML(shotName(s, index))}" decoding="async"`)}</button><button class="icon-button shot-remove" data-shot="${s.id}" aria-label="${escapeHTML(t("remove_image"))}">${CLOSE_ICON}</button>${shots.length > 1 ? `<div class="shot-move">${index > 0 ? `<button type="button" class="icon-button shot-left" data-shot="${s.id}" aria-label="${escapeHTML(t("move_left"))}">${LEFT_ICON}</button>` : ""}${index < shots.length - 1 ? `<button type="button" class="icon-button shot-right" data-shot="${s.id}" aria-label="${escapeHTML(t("move_right"))}">${RIGHT_ICON}</button>` : ""}</div>` : ""}</div>`).join("")}</div><p id="upload-status" class="muted" aria-live="polite"></p><div class="drop-zone">${escapeHTML(t("drop_images"))}</div></section>
     <section class="detail-section"><div class="section-heading"><h3>${escapeHTML(t("your_details"))}</h3></div><form id="edit-form" class="edit-form"><label>${escapeHTML(t("display_name"))}<input name="display_name" value="${escapeHTML(entry.display_name)}" placeholder="${escapeHTML(meta.name ? (isFilm(meta) ? filmTitle(meta.name) : meta.name) : t("display_name_hint"))}"></label>${showCreator ? `<label>${escapeHTML(t("manual_creator"))}<input name="creator" value="${escapeHTML(entry.creator)}"></label>` : ""}<label class="wide">${escapeHTML(t("notes"))}<textarea name="notes" rows="3">\n${escapeHTML(entry.notes)}</textarea></label><button class="button secondary small">${escapeHTML(t("save_details"))}</button><p class="form-error wide blocked" role="alert" hidden></p></form></section>
     ${copies.length && shown(4) ? `<section class="detail-section"><div class="section-heading"><h3>${escapeHTML(t("installations"))}</h3></div>${copies.map(copy => `<div class="install-row"><span class="place">${escapeHTML(folderLabel(copy.profile || "temporary"))}</span><span class="path">${pathHTML(copy.path)}</span><button type="button" class="button secondary reveal-file" data-path="${escapeHTML(copy.path)}">${FILE_ICON}${escapeHTML(t("show_file"))}</button></div>`).join("")}</section>` : ""}` : ""}
     ${shown(4) ? `<details class="details-source"><summary>${escapeHTML(t("sources_heading"))}</summary>${((packView || view === "library") && entry ? entry.sources : item.sources).map(source => `<div class="source-path"><div class="source-head"><strong>${escapeHTML(placeLabel(source))}</strong><span class="source-buttons"><button type="button" class="button secondary reveal-file" data-path="${escapeHTML(source.path)}">${FILE_ICON}${escapeHTML(t("show_file"))}</button></span></div><span class="path">${pathHTML(source.path)}</span></div>`).join("")}${(entry?.originals || []).map(original => `<div class="source-path"><div class="source-head"><strong>${escapeHTML(t("original_name"))}: ${escapeHTML(original.filename)}</strong><span class="original-status">${escapeHTML(t(original.present ? "archived" : original.there ? "original_unverified" : "error_archive_missing"))}</span><button type="button" class="button secondary reveal-file" data-path="${escapeHTML(original.path)}">${FILE_ICON}${escapeHTML(t("show_file"))}</button></div><span class="path">${pathHTML(original.path)}</span></div>`).join("")}</details>` : ""}</div>`;
@@ -2003,10 +2028,10 @@ function openLightbox(shots, index) {
   openWindow($("#lightbox"));
 }
 function setLightboxText(index) {
-  const shot = lightbox.shots[index];
-  $("#lightbox-image").alt = shot.filename;
+  const name = shotName(lightbox.shots[index], index);
+  $("#lightbox-image").alt = name;
   $("#lightbox-counter").textContent = `${index + 1} / ${lightbox.shots.length}`;
-  $("#lightbox-caption").textContent = shot.filename;
+  $("#lightbox-caption").textContent = name;
 }
 function showLightboxImage() {
   const {shots, index} = lightbox, shot = shots[index], several = shots.length > 1, load = ++lightboxLoad;
@@ -3022,7 +3047,7 @@ async function runList(event) {
     $("#list-dialog").close();
     if (listWindow.removing) $("#label-filter").focus();
     toast([result.installed.length ? t("list_installed", {count: result.installed.length}) : "", result.removed.length ? counted("list_removed", result.removed.length) : "",
-      result.removed_files > result.removed.length ? counted("file_count", result.removed_files) : "",
+      result.removed_files > result.removed.length ? t("list_removed_files", {files:counted("file_count", result.removed_files)}) : "",
       result.installed.length ? t("reload_hint") : ""].filter(Boolean).join(" ") || t("list_complete"), false, 7000);
   } else if (result.plan) { listWindow.plan = result.plan; listWindow.request++; showListPlan(result.changed ? box(escapeHTML(t("list_changed"))) : ""); }
   else previewList(box(`<strong>${escapeHTML(t("list_stopped"))}</strong> ${escapeHTML(listReason(result.failed))}<ul>${[
@@ -3077,7 +3102,8 @@ function prepareCoverPicker(entryFolder) {
   $("#folder-choose").onclick = () => upload.click();
   $("#folder-remove").onclick = () => { chooseCover({remove: true}); $("#folder-choose").focus(); };
   const members = items("library").filter(item => item.entry.folder_id === entryFolder.id);
-  const shots = members.flatMap(item => item.entry.screenshots.filter(largestImage).map(shot => ({shot, name: `${title(item)} · ${shot.filename}`})));
+  const shots = members.flatMap(item => item.entry.screenshots.map((shot, index) =>
+    ({shot, name: `${title(item)} · ${shotName(shot, index)}`})).filter(({shot}) => largestImage(shot)));
   picker.open = false;
   picker.hidden = !shots.length;
   $("#folder-shots").innerHTML = shots.map(({shot, name}) =>
@@ -3379,8 +3405,8 @@ async function start() {
     });
     detail.addEventListener("dragleave", event => { if (!detail.contains(event.relatedTarget)) detail.classList.remove("dragover"); });
     detail.addEventListener("drop", event => { detail.classList.remove("dragover"); const entry = frontEntry(event); if (!entry || !hasFiles(event)) return; event.preventDefault(); queueImages(entry, [...event.dataTransfer.files]); });
-    // A file dropped anywhere else must not replace the app with the image.
-    window.addEventListener("dragover", event => { if (hasFiles(event) && !event.defaultPrevented) { event.preventDefault(); event.dataTransfer.dropEffect = "none"; } });
+    // The browser reveals file names only on drop. Accept the drag anywhere, then route variants and images separately.
+    window.addEventListener("dragover", event => { if (hasFiles(event) && !event.defaultPrevented) { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; } });
     window.addEventListener("drop", event => { if (hasFiles(event)) event.preventDefault(); });
     document.addEventListener("paste", event => {
       const entry = frontEntry(), files = [...(event.clipboardData?.files || [])].filter(isImage);

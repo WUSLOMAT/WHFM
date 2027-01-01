@@ -103,6 +103,21 @@ def decode(data):
         raise ImageError("invalid_image") from error
 
 
+def cover_edge(header):
+    """Long edge from the first 30 bytes of a WebP, for the ZIP estimate only."""
+    if len(header) < 30 or header[:4] != b"RIFF" or header[8:12] != b"WEBP":
+        return 0
+    tag = header[12:16]
+    if tag == b"VP8 ":
+        return max(int.from_bytes(header[i:i + 2], "little") & 0x3fff for i in (26, 28))
+    if tag == b"VP8X":
+        return 1 + max(int.from_bytes(header[i:i + 3], "little") for i in (24, 27))
+    if tag == b"VP8L":
+        bits = int.from_bytes(header[21:25], "little")
+        return 1 + max(bits & 0x3fff, (bits >> 14) & 0x3fff)
+    return 0
+
+
 def make_folder_cover(data):
     """One independent WebP with the card's 960 px profile."""
     image = decode(data)

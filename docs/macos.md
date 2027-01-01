@@ -25,6 +25,14 @@ If Apple says it cannot verify the file, choose **Done** to close the alert and 
 
 Read [Apple’s explanation of macOS alerts](https://support.apple.com/en-us/102445) before deciding whether to continue. Only proceed if you trust the source and have verified the download. If macOS reports malware or a damaged file, stop. Keep the system’s security protections enabled.
 
+If you decide to open the verified copy of **start.command**, follow [Apple’s instructions](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac) for this file only.
+
+1. From the Apple menu, open **System Settings**. Select **Privacy & Security** and scroll down to **Security**.
+2. Find the notice for **start.command**. Choose **Open Anyway**. If the first button says **Open**, select it to reach **Open Anyway**. This option is available for about an hour after the blocked attempt. If it has expired, double-click the same verified file again, close the alert with **Done** and return to **Privacy & Security**.
+3. Make sure the confirmation names **start.command**. Follow the onscreen prompts. macOS may ask you to confirm or enter your login password.
+
+When Terminal opens, continue with the [setup prompt](#first-start-from-the-shared-zip). If you are unsure about the file or the warning, cancel.
+
 ## First start from the shared ZIP
 
 Extract the entire WHFM ZIP into a writable local folder. Keep the files together. The Mac preview uses the same program files as the Windows app and runs in your browser. The included Windows runtime works only on Windows.

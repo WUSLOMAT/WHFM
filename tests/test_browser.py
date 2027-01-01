@@ -740,6 +740,37 @@ class BrowserTest(unittest.TestCase):
         page.click("#export-button")
         self.assertEqual((option.input_value(), size.inner_text()), ("full", shown(full)))
 
+    def test_the_estimate_counts_a_shared_folder_picture_once_and_only_when_included(self):
+        import test_large_pictures as large
+        page, lib = self.page, self.library
+        maps = [e for e in lib.state()["entries"] if e["metadata"]["kind"] == "map"]
+        folder = lib.create_folder("map", "Forts")["folder_id"]
+        lib.move_to_folder([e["id"] for e in maps], folder)
+        cover = lib.convert_folder_cover(large.scene((960, 540)))
+        lib.edit_folder(folder, "Forts", cover=cover)
+        empty = lib.create_folder("map", "Empty")["folder_id"]
+        lib.edit_folder(empty, "Empty", cover=cover)
+        page.reload()
+        page.click("#share-button")
+        page.click("#export-button")
+        originals = sum(e["metadata"]["size"] for e in maps)
+
+        def estimated(value):
+            expected = page.evaluate("size => t('export_estimate', {size:packageSize(size)})", value)
+            self.assertEqual(page.inner_text("#export-size"), expected)
+
+        small = round(len(cover) / 2)
+        estimated(originals + len(cover) + small)
+        page.select_option("#export-picture-size select", "small")
+        estimated(originals + small)
+        for key in ("folders", "pictures"):
+            page.uncheck(f"#export-options [name={key}]")
+            estimated(originals)
+            page.check(f"#export-options [name={key}]")
+            estimated(originals + small)
+        page.uncheck("[data-export-kind=map]")
+        estimated(0)
+
     def test_an_export_names_a_picture_whose_large_file_is_gone(self):
         import test_large_pictures as large
         page, lib = self.page, self.library
@@ -758,6 +789,66 @@ class BrowserTest(unittest.TestCase):
         self.assertIn("Only the small picture is included", notice.inner_text())
         self.assertEqual(notice.locator("li").all_text_contents(), ["Alpha"])
 
+    def share_counts(self, panel="import"):
+        return self.page.locator(f"#{panel}-preview .share-counts dt").evaluate_all(
+            "rows => Object.fromEntries(rows.map(row => [row.textContent, Number(row.nextElementSibling.textContent)]))")
+
+    def test_received_screenshots_follow_their_position_and_keep_local_names(self):
+        from whfm import importing, sharing
+        page, lib = self.page, self.library
+        alpha = next(e["id"] for e in lib.state()["entries"] if e["metadata"]["name"] == "Alpha")
+        for width in (72, 900):
+            lib.add_screenshot(alpha, f"source-{width}.png", fixtures.picture((width, 50)))
+        package = sharing.prepare(lib, selection=[alpha])
+        self.addCleanup(package.close)
+        package.file.seek(0)
+        lib.save_settings({"archive_root": str(self.archives[1]), "language": "de"})
+        plan = importing.Import(lib, str(lib.archive), package.file.read())
+        self.addCleanup(plan.close)
+        plan.apply()
+        key = next(e["id"] for e in lib.state()["entries"] if e["metadata"]["name"] == "Alpha")
+        lib.add_screenshot(key, "preview.webp", fixtures.picture((48, 36)))
+        lib.add_screenshot(key, "My own.png", fixtures.picture((640, 480)))
+        page.reload()
+        self.card("Alpha").locator(".card-open").click()
+        buttons = page.locator("#detail-dialog .shot-open")
+        names = lambda: buttons.evaluate_all("buttons => buttons.map(b => [b.title, b.getAttribute('aria-label'), b.querySelector('img').alt])")
+        self.assertEqual(names(), [[name] * 3 for name in ("Bild 1", "Bild 2", "preview.webp", "My own.png")])
+        page.locator("#detail-dialog .shot-left").nth(1).click(force=True)
+        page.wait_for_function("document.querySelectorAll('#detail-dialog .shot-open')[2]?.title === 'Bild 3'")
+        buttons.nth(2).click()
+        page.wait_for_selector("#lightbox[open]")
+        self.assertEqual(page.inner_text("#lightbox-caption"), "Bild 3")
+        self.assertEqual(page.get_attribute("#lightbox-image", "alt"), "Bild 3")
+        self.assertEqual([s["filename"] for e in lib.state()["entries"] if e["id"] == key for s in e["screenshots"]],
+                         ["preview.webp"] * 3 + ["My own.png"])
+
+    def test_share_counts_fit_at_320_pixels_in_every_language_and_theme(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 780})
+        page.click("#share-button")
+        for language in fixtures.whfm_texts.languages():
+            for theme in ("light", "dark"):
+                page.evaluate("settings => { setDisplay(settings); return displaySave; }",
+                              {"language": language["code"], "theme": theme})
+                for panel in ("import", "export"):
+                    result = page.evaluate("""panel => {
+                        showShareTab(panel);
+                        const preview = $('#' + panel + '-preview');
+                        preview.innerHTML = panel === "import"
+                          ? importSummary({new:6, known:0, pictures:35, enlarged:2, folders:3, labels:12345, versions:1, ratings:0})
+                          : countBox(countRows(t("export_summary"), {maps:9, gametypes:0, films:1, pictures:33}));
+                        const box = $('.share-counts', preview);
+                        const labels = $$('dt', box), numbers = $$('dd strong', box);
+                        return {values:numbers.map(n => Number(n.textContent)), theme:document.documentElement.dataset.theme, lang,
+                            labels:labels.every(n => n.textContent && !/[{}:]/.test(n.textContent)),
+                            aligned:numbers.every((n, i) => n.getBoundingClientRect().right === numbers[0].getBoundingClientRect().right
+                                && n.getBoundingClientRect().left > labels[i].getBoundingClientRect().right),
+                            fits:box.scrollWidth <= box.clientWidth && box.getBoundingClientRect().right <= innerWidth};
+                    }""", panel)
+                    self.assertEqual(result, {"values": [6, 0, 33, 2, 3, 12345, 1] if panel == "import" else [9, 1, 33],
+                                              "theme": theme, "lang": language["code"], "labels": True, "aligned": True, "fits": True})
+
     def test_an_import_tells_how_many_pictures_get_their_full_size(self):
         import test_large_pictures as large
         from whfm import importing, sharing
@@ -775,16 +866,94 @@ class BrowserTest(unittest.TestCase):
         plan = importing.Import(lib, str(lib.archive), packages[0])
         plan.apply()
         plan.close()
+        # A wide single column requests the 960 variant on the card, too.
+        page.set_viewport_size({"width": 720, "height": 900})
         page.reload()
         page.wait_for_selector(".card-open")
+
+        def check_views(width):
+            def pixels(image):
+                # With srcset naturalWidth is corrected for density. Read the selected file at 1x.
+                return image.evaluate("""async img => {
+                    await img.decode();
+                    const selected = new Image();
+                    selected.src = img.currentSrc;
+                    await selected.decode();
+                    return selected.naturalWidth;
+                }""")
+
+            card = self.card("Alpha")
+            card.scroll_into_view_if_needed()
+            on_card = pixels(card.locator(".card-visual img").first)
+            card.locator(".card-open").click()
+            in_detail = pixels(page.locator("#detail-dialog .detail-hero img"))
+            page.locator(".shot-open").first.click()
+            page.wait_for_selector("#lightbox[open] #lightbox-image[src]")
+            in_viewer = pixels(page.locator("#lightbox-image"))
+            self.assertEqual((on_card, in_detail, in_viewer), (width,) * 3)
+            page.keyboard.press("Escape")
+            page.keyboard.press("Escape")
+
+        check_views(480)
         page.click("#share-button")
         page.click("#import-button")
         page.set_input_files("#import-file", {"name": "large.zip", "mimeType": "application/zip", "buffer": packages[1]})
         page.wait_for_selector("#import-apply:visible")
-        self.assertEqual(page.locator("#import-preview strong").first.inner_text().replace("\xa0", " "),
-                         "New 0 \u00b7 Already in library 1 \u00b7 New pictures 0 \u00b7 In full size: 2")
+        self.assertEqual(self.share_counts(), {"New": 0, "Already in library": 1, "In full size": 2})
         page.click("#import-apply")
         page.wait_for_function("state.entries.some(e => e.screenshots.length === 2 && e.screenshots.every(s => s.variants.gr.width === 1920))")
+        page.click("#import-close")
+        check_views(1920)
+
+    def test_a_name_from_the_game_files_as_description_shows_the_text_of_mcc(self):
+        folder = self.mcc / "LocalFiles/profile-a/Halo3/GameType"
+        folder.mkdir()
+        names = {"Placeholder": "$H1_GVAR_SLAYER_DESC", "Other": "$h2A_game_variant_Team_Slayer_description", "Hyphen": "$H3_MPMap_3-8_Desc",
+                 "Unknown": "$H1_GVAR_NOBODY_KNOWS", "Written": "Win $100_000 in $H1_GVAR_SLAYER_DESC", "Money": "$100"}
+        shown_text = {"Placeholder": "Score points by killing opposing players.", "Other": "Take on a small team of enemies. Get kills together to score and win!",
+                      "Hyphen": "Although the Brute occupiers have been driven from this ancient structure", "Unknown": "", "Written": names["Written"], "Money": "$100"}
+        for name, description in names.items():
+            (folder / f"{name}.bin").write_bytes(fixtures.sample_gametype(name, description=description))
+        page, lib = self.page, self.library
+        lib.archive_sources([s["id"] for s in lib.scan()["sources"] if s["metadata"]["kind"] == "gametype"])
+        page.reload()
+        page.click('[data-view="library"][data-kind="gametype"]')
+        page.wait_for_selector(".card-open")
+        cards = {card.locator("h3").inner_text(): card.inner_text() for card in page.locator(".card").all()}
+        self.assertEqual({name: text in cards[name] for name, text in shown_text.items()}, dict.fromkeys(names, True))
+        self.assertEqual([name for name in names if "$" in cards[name]], ["Written", "Money"])
+        ids = {e["metadata"]["name"]: e["id"] for e in lib.state()["entries"]}
+        for level, unknown in ((3, ""), (5, page.evaluate("t('no_description')"))):
+            page.evaluate("level => setDetail(level)", level)
+            for name, text in (("Placeholder", shown_text["Placeholder"]), ("Unknown", unknown)):
+                page.evaluate("id => openDetail(`entry:${id}`)", ids[name])
+                details = page.inner_text("#detail-dialog")
+                self.assertNotIn("GVAR", details)
+                self.assertIn(text, details)
+                page.keyboard.press("Escape")
+        # Found by that text, in the language of the page; Norwegian has none in MCC either and shows the English one.
+        for language, words in (("de", "Schalten Sie gegnerische Spieler aus"), ("nb", "Score points by killing"), ("en", "Score points by killing")):
+            lib.save_settings({"language": language})
+            page.reload()
+            page.wait_for_function("language => state && lang === language", arg=language)
+            page.click('[data-view="library"][data-kind="gametype"]')
+            page.fill("#search", words)
+            page.wait_for_function("document.querySelectorAll('.card-open').length === 1")
+            self.assertIn(words, page.inner_text(".card"))
+        page.fill("#search", "")
+        # The export preview reads the same; the file itself is not changed.
+        page.click("#share-button")
+        page.click("#export-button")
+        page.check("[data-export-kind=gametype]")
+        page.click("#export-create")
+        page.wait_for_selector("#export-data:visible")
+        listed = page.text_content("#export-preview")
+        self.assertIn("Win $100_000", listed)
+        self.assertIn(shown_text["Placeholder"], listed)
+        self.assertEqual(listed.count("GVAR"), 1)  # within the written one
+        with lib.db() as db:
+            stored = [json.loads(row[0])["description"] for row in db.execute("SELECT metadata FROM entries")]
+        self.assertLessEqual(set(names.values()), set(stored))
 
     def test_queued_uploads_never_write_to_the_switched_library(self):
         held, requests = [], []
@@ -1084,6 +1253,38 @@ class BrowserTest(unittest.TestCase):
         page.wait_for_function("document.querySelector('#batch-result').open && document.querySelector('#batch-summary').textContent === '2 of 2 installed'", timeout=5000)
         self.assertTrue(page.locator("#batch-rejected").is_hidden())
         page.locator("#batch-result .close-dialog").click()
+
+    def test_installing_a_map_with_a_second_file_name_reports_the_archive_path(self):
+        page = self.page
+        entry = next(e for e in self.library.state()["entries"] if e["metadata"]["name"] == "Beta")
+        original = Path(entry["originals"][0]["path"])
+        self.card("Beta").locator(".card-open").click()
+        (self.root / "other-name").hardlink_to(original)
+        page.click("#install-button")
+        page.wait_for_function("path => $('#toast').textContent.includes(path)", arg=str(original), timeout=5000)
+        self.assertIn("second file name", page.inner_text("#toast"))
+
+    def test_archive_warning_and_removed_file_count_in_every_language(self):
+        page = self.page
+        path = str(self.root / "folder <a>" / ("b" * 100 + ".mvar"))
+        for language in ("en", "de", "es", "fr", "it", "nb", "pl", "pt-BR", "ru"):
+            page.evaluate("language => setDisplay({language})", language)
+            page.wait_for_function("lang => state.settings.language === lang && !Object.keys(pendingDisplay).length", arg=language)
+            warning, removed = page.evaluate("""path => {
+                const warning = errorText("archive_changed", {path});
+                const removed = [3, 5, 21].map(n => t("list_removed_files", {files:counted("file_count", n)}));
+                return [warning, removed];
+            }""", path)
+            self.assertEqual(warning, page.evaluate("t('error_archive_changed')") + "\n" + path)
+            for count, sentence in zip((3, 5, 21), removed):
+                self.assertIn(str(count), sentence)
+                self.assertTrue(sentence.endswith("."))
+            if language == "de":
+                self.assertIn("wurde verändert oder hat einen zweiten Dateinamen", warning)
+                self.assertIn("zweiten Dateinamen", page.evaluate("t('original_unverified')"))
+                self.assertEqual(removed[0], "Das waren insgesamt 3 Dateien.")
+            if language == "ru":
+                self.assertIn("21 файл.", removed[-1])
 
     def test_patch_batch_warns_about_a_kept_or_unconfirmed_copy_in_all_languages(self):
         page = self.page
@@ -2945,7 +3146,7 @@ class BrowserTest(unittest.TestCase):
         page.click("#list-go")
         page.wait_for_selector("#list-dialog", state="hidden")
         page.wait_for_function("document.querySelector('#toast').textContent.includes('Click Refresh')")
-        self.assertIn("moved to the recycle bin", page.inner_text("#toast"))
+        self.assertIn("WHFM moved 2 map variants to the recycle bin.", page.inner_text("#toast"))
         self.assertFalse((folder / "map-2.mvar").exists())
         self.assertEqual(page.evaluate("ids => state.sources.filter(source => ids.includes(source.id)).length", [ids["map-2.mvar"], ids["map-3.mvar"]]), 0)
         page.unroute("**/api/scan")
@@ -5801,6 +6002,128 @@ class BrowserTest(unittest.TestCase):
             page.evaluate("async () => { take(await api('scan', {})); render(); }")
             self.assertTrue(page.evaluate("id => state.entries.find(e => e.id === id).originals[0].present", entry["id"]))
 
+    def test_direct_variants_from_picker_name_skips_open_existing_and_apply_only_once(self):
+        page, lib = self.page, self.library
+        page.set_viewport_size({"width": 390, "height": 820})
+        page.click("#share-button")
+        before = len(lib.state()["entries"])
+        files = [{"name": name, "mimeType": "application/octet-stream", "buffer": data} for name, data in (
+            ("0000.MVAR", fixtures.download(fixtures.sample("New map", map_id=300), 7)),
+            ("type.bin", fixtures.sample_gametype("Duel")),
+            ("there.mvar", fixtures.sample("Alpha", map_id=300)),
+            ("also.mvar", fixtures.sample("New map", map_id=300)),
+            ("<img>.bin", b"unreadable"), ("empty.bin", b""))]
+        page.set_input_files("#import-file", files)
+        page.wait_for_selector("#import-apply:visible")
+        preview = page.locator("#import-preview")
+        for text in ("New map · New", "Halo 3 · Map variant · Construct", "Duel", "0000.MVAR", "type.bin", "there.mvar",
+                     "Alpha · Already in library", "also.mvar", "Already selected", "<img>.bin", "empty.bin", "Could not import"):
+            self.assertIn(text, preview.inner_text())
+        self.assertEqual(preview.locator("img, select").count(), 0)
+        self.assertTrue(page.locator("#import-form").evaluate("el => el.scrollWidth <= el.clientWidth + 1"))
+        preview.locator("button[data-known-variant]").click()
+        self.assertIn("Alpha", page.inner_text("#detail-dialog .detail-hero"))
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#import-apply:visible")
+        self.assertEqual(len(lib.state()["entries"]), before)
+        page.click("#import-apply")
+        page.wait_for_selector("#import-close:visible")
+        state = lib.state()
+        self.assertEqual(len(state["entries"]), before + 2)
+        entry = next(e for e in state["entries"] if e["metadata"]["name"] == "New map")
+        self.assertEqual(Path(entry["originals"][0]["path"]).read_bytes(), files[0]["buffer"])
+        page.click("#import-close")
+        page.click("#share-button")
+        page.set_input_files("#import-file", files[:1])
+        page.wait_for_selector("[data-known-variant]")
+        self.assertTrue(page.is_hidden("#import-apply"))
+
+    def test_direct_variants_ask_once_for_a_game_and_cancel_without_writing(self):
+        from unittest.mock import patch
+        from whfm import package
+        page = self.page
+        page.click("#share-button")
+        example = fixtures.sample("Ask")
+        matches = package.variant_games(example, "map")
+        choose = page.locator("#import-preview select[data-variant]")
+        file = {"name":"ask.mvar", "mimeType":"application/octet-stream", "buffer":example}
+        with patch.object(package, "variant_games", return_value={**matches, "Halo4": {}}):
+            page.set_input_files("#import-file", file)
+            choose.wait_for()
+            self.assertEqual(choose.locator("option").all_inner_texts(), ["Choose a game", "Halo 3", "Halo 4"])
+            self.assertTrue(page.is_hidden("#import-apply"))
+            choose.select_option("Halo3")
+            page.wait_for_selector("#import-apply:visible")
+            self.assertIn("Ask · New", page.inner_text("#import-preview"))
+            self.assertNotIn("Unpacked", page.inner_text("#import-preview"))
+        page.click("#import-cancel")
+        self.assertNotIn("Ask", [e["metadata"]["name"] for e in self.library.state()["entries"]])
+
+    def test_direct_variants_keep_actions_in_view_and_report_unsupported_files(self):
+        page = self.page
+        page.click("#share-button")
+        for name in ("bad.txt", "film.mov", "picture.png"):
+            page.set_input_files("#import-file", {"name": name, "mimeType": "application/octet-stream", "buffer": b"data"})
+            self.assertIn("Choose one WHFM ZIP", page.inner_text("#import-form .form-error"))
+        page.set_input_files("#import-file", [{"name": f"{n}.mvar", "mimeType": "application/octet-stream",
+                                               "buffer": fixtures.sample(f"File {n}")} for n in range(24)])
+        page.wait_for_selector("#import-apply:visible")
+        for width, height in ((1360, 900), (1920, 1080), (390, 760), (320, 640)):
+            page.set_viewport_size({"width":width, "height":height})
+            for position in (0, 0.5, 1):
+                self.assertTrue(page.evaluate("""position => {
+                    const form = $('#import-form'), list = $('#import-preview .variant-files');
+                    form.scrollTop = position * (form.scrollHeight - form.clientHeight);
+                    const button = $('#import-apply'), r = button.getBoundingClientRect();
+                    return list.scrollHeight <= list.clientHeight + 1 && form.scrollHeight > form.clientHeight
+                        && r.bottom <= innerHeight && r.right <= innerWidth && r.left >= 0
+                        && document.elementFromPoint(r.left + 5, r.top + 5) === button;
+                }""", position), (width, position))
+        page.evaluate("""() => {
+            const transfer = new DataTransfer();
+            transfer.items.add(new File(['hello'], 'notes.txt'));
+            $('#import-form').dispatchEvent(new DragEvent('drop', {bubbles:true, cancelable:true, dataTransfer:transfer}));
+        }""")
+        self.assertIn("Choose one WHFM ZIP", page.inner_text("#import-form .form-error"))
+        self.assertTrue(page.is_hidden("#import-apply"))
+        self.assertEqual(page.inner_text("#import-preview"), "")
+
+    def test_direct_variants_dropped_anywhere_never_become_images_or_mix_with_a_zip(self):
+        page, lib = self.page, self.library
+        file = self.root / "example.mvar"
+        data = fixtures.sample("Dropped", map_id=300)
+        file.write_bytes(data)
+        before = len(lib.state()["entries"])
+
+        def drop():
+            session = page.context.new_cdp_session(page)
+            for kind in ("dragEnter", "dragOver", "drop"):
+                session.send("Input.dispatchDragEvent", {"type": kind, "x": 720, "y": 500,
+                             "data": {"items": [], "files": [str(file)], "dragOperationsMask": 1}})
+            session.detach()
+            page.wait_for_selector("#import-apply:visible")
+            self.assertIn("Dropped", page.inner_text("#import-preview"))
+            self.assertEqual(page.evaluate("$('#import-file').files[0].name"), "example.mvar")
+
+        drop()
+        page.click("#import-cancel")
+        self.assertEqual(len(lib.state()["entries"]), before)
+        self.card("Alpha").locator(".card-open").click()
+        drop()
+        self.assertFalse(any(e["screenshots"] for e in lib.state()["entries"]))
+        mixed = self.root / "other.zip"
+        mixed.write_bytes(b"not a zip")
+        page.set_input_files("#import-file", [file, mixed])
+        self.assertIn("Choose one WHFM ZIP", page.inner_text("#import-form .form-error"))
+        self.assertTrue(page.is_hidden("#import-apply"))
+        self.assertEqual(page.inner_text("#import-preview"), "")
+        page.set_input_files("#import-file", {"name":"bad.bin", "mimeType":"application/octet-stream", "buffer":b"bad"})
+        page.wait_for_selector("#import-preview .import-notice")
+        self.assertIn("bad.bin", page.inner_text("#import-preview"))
+        self.assertTrue(page.is_hidden("#import-apply"))
+        self.assertEqual(file.read_bytes(), data)
+        self.assertEqual(len(lib.state()["entries"]), before)
+
     def test_share_import_confirm_cancel_conflicts_and_expiration(self):
         from unittest.mock import patch
         from whfm import sharing
@@ -5822,7 +6145,7 @@ class BrowserTest(unittest.TestCase):
         self.assertTrue(page.locator("#import-apply").is_hidden())
         page.set_input_files("#import-file", file)
         page.wait_for_selector("#import-apply")
-        self.assertIn("New\u00a02\u00a0· Already in library\u00a00\u00a0· New pictures\u00a00", page.inner_text("#import-preview"))  # a number stays with its word, the dot at the end of a line
+        self.assertEqual(self.share_counts(), {"New": 2, "Already in library": 0, "Ratings": 1})
         self.assertEqual(page.evaluate("bound('Pictures 0 · 0.27 MB')"), "Pictures\u00a00\u00a0· 0.27\u00a0MB")
         page.keyboard.press("Escape")
         page.wait_for_function("!importId")
@@ -5832,7 +6155,7 @@ class BrowserTest(unittest.TestCase):
         page.click("#share-button")
         page.set_input_files("#import-file", file)
         page.wait_for_selector("#import-apply")
-        self.assertIn("Ratings\u00a01", page.inner_text("#import-preview"))
+        self.assertEqual(self.share_counts()["Ratings"], 1)
         self.assertNotIn("Folders", page.inner_text("#import-preview"))
         from whfm.importing import Import
         release = threading.Event()
@@ -5853,7 +6176,7 @@ class BrowserTest(unittest.TestCase):
                 release.set()
             page.wait_for_selector("#import-close")
         self.assertIn("Settings → Cards → General → Show ratings", page.inner_text("#import-preview"))
-        self.assertIn("New\u00a02", page.inner_text("#import-preview"))
+        self.assertEqual(self.share_counts(), {"New": 2, "Already in library": 0, "Ratings": 1})
         self.assertFalse(lib.config["show_ratings"])
         page.click("#import-close")
         self.assertTrue(page.evaluate("view === 'library' && game === 'all' && kind === 'all' && !folder && !$('#search').value"))
@@ -5866,7 +6189,7 @@ class BrowserTest(unittest.TestCase):
         page.click("#share-button")
         page.set_input_files("#import-file", file)
         page.wait_for_selector("#import-preview strong")
-        self.assertIn("Bereits vorhanden\u00a02", page.inner_text("#import-preview"))
+        self.assertEqual(self.share_counts(), {"Neu": 0, "Bereits vorhanden": 2})
         self.assertTrue(page.locator("#import-apply").is_hidden())  # nothing in it is new
         self.assertNotIn("Der Import ergänzt", page.inner_text("#import-preview"))
         self.assertNotIn("Neue Zuordnungen", page.inner_text("#import-preview"))
@@ -5931,7 +6254,7 @@ class BrowserTest(unittest.TestCase):
             retina.locator(".card").filter(has_text="Alpha").locator(".card-open").first.click(timeout=5000)
             retina.wait_for_function("""() => {
                 const picture = document.querySelector(".detail-hero img");
-                return picture?.complete && picture.naturalWidth && picture.currentSrc.endsWith("?size=gr");
+                return picture?.complete && picture.naturalWidth && new URL(picture.currentSrc).searchParams.get("size") === "gr";
             }""", timeout=5000)
         finally:
             retina.context.close()
@@ -6445,7 +6768,7 @@ class BrowserTest(unittest.TestCase):
         self.assertTrue(page.is_hidden("#export-data"))
         page.click("#export-create")
         page.wait_for_selector("#export-data")
-        self.assertIn("Maps\u00a06", page.inner_text("#export-preview"))
+        self.assertEqual(self.share_counts("export")["Maps"], 6)
         page.fill("#export-search", "level")
         page.locator('[data-export-cell="Halo3-film"] button').click()
         self.assertEqual((shown(), page.input_value("#export-search")), ([False, False, False], ""))
@@ -6844,6 +7167,7 @@ class BrowserTest(unittest.TestCase):
         lib.label_entries([*maps, mode], name="Mixed")
         lib.label_entries([mode], name="Modes")
         page.reload()
+        page.wait_for_selector(".card-open")  # before that, the page has no labels yet
         for kind, labels in (("all", ["Mixed (3)", "Modes (1)"]), ("map", ["Mixed (2)", "Modes (0)"]), ("gametype", ["Mixed (1)", "Modes (1)"])):
             page.click(f'[data-view="library"][data-kind="{kind}"]')
             self.assertEqual(page.locator("#label-filter option").all_inner_texts()[1:], labels, kind)
@@ -6949,7 +7273,7 @@ class BrowserTest(unittest.TestCase):
         preview = page.inner_text("#export-preview")
         self.assertIn("0.28.0", preview)
         self.assertIn("Xbox IDs of all players", preview)
-        self.assertIn("Films\u00a01", preview)
+        self.assertEqual(self.share_counts("export"), {"Films": 1})
         page.click("#import-button")
         page.click("#export-button")
         with page.expect_download() as downloaded:
@@ -6962,7 +7286,8 @@ class BrowserTest(unittest.TestCase):
             self.assertEqual(data.read("files/1.mov"), fixtures.sample_film())
         page.wait_for_selector("#share-dialog", state="hidden")
         page.click("#share-button")
-        page.set_input_files("#import-file", downloaded.value.path())
+        page.set_input_files("#import-file", {"name": downloaded.value.suggested_filename, "mimeType": "application/zip",
+                                             "buffer": downloaded.value.path().read_bytes()})
         page.wait_for_selector("#import-preview strong")
         self.assertTrue(page.is_hidden("#import-apply"))
         page.locator("#import-preview summary").click()
@@ -6998,8 +7323,8 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(page.locator("#export-types input:checked").count(), 0)
         page.click("#export-create")
         page.wait_for_selector("#export-data")
-        self.assertIn("Maps\u00a02", page.inner_text("#export-preview"))
-        self.assertIn("Game types\u00a00", page.inner_text("#export-preview"))
+        self.assertEqual(self.share_counts("export")["Maps"], 2)
+        self.assertNotIn("Game types", self.share_counts("export"))
         page.wait_for_function("document.querySelector('.export-images img')?.naturalWidth > 0")
         self.assertTrue(page.locator("#export-preview").evaluate("node => node === document.activeElement"))
         page.click(".export-images button")
@@ -7010,7 +7335,7 @@ class BrowserTest(unittest.TestCase):
         self.assertTrue(page.locator("#export-data").is_hidden())
         page.click("#export-create")
         page.wait_for_selector("#export-data")
-        self.assertIn("Game types\u00a01", page.inner_text("#export-preview"))
+        self.assertEqual(self.share_counts("export")["Game types"], 1)
         with page.expect_download() as downloaded:
             page.click("#export-data")
         self.assertEqual(downloaded.value.suggested_filename, "WHFM-Daten.zip")
@@ -7584,8 +7909,7 @@ class BrowserTest(unittest.TestCase):
         page.click("#list-go")
         page.wait_for_selector("#list-dialog", state="hidden")
         self.assertEqual(page.evaluate("document.activeElement.id"), "label-filter")
-        self.assertIn("4 files", page.inner_text("#toast"))
-        self.assertIn("3 map variants moved to the recycle bin", page.inner_text("#toast"))
+        self.assertEqual(page.inner_text("#toast"), "WHFM moved 3 map variants to the recycle bin. A total of 4 files were moved.")
         names = sorted(fixtures.parse_variant(path.read_bytes())["name"] for path in folder.glob("*.mvar"))
         self.assertEqual([name for name in names if name.startswith("Map")], ["Map 6"])
         self.assertTrue(page.is_hidden("#list-remove"))
@@ -7695,7 +8019,7 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(len(fixtures.TRASHED), count)
         page.click("#list-go")
         page.wait_for_function("!document.querySelector('#list-dialog').open")
-        self.assertIn("2 installed. 2 map variants moved to the recycle bin.", page.locator("#toast").inner_text())
+        self.assertIn("2 installed. WHFM moved 2 map variants to the recycle bin.", page.locator("#toast").inner_text())
         names = lambda: sorted(fixtures.parse_variant(path.read_bytes())["name"] for path in folder.iterdir())
         self.assertEqual(names(), ["Alpha", "Late", "Map 1", "Map 4", "Map 5", "Map 6"])
         page.select_option("#label-filter", label="List A (3)")
@@ -8007,6 +8331,26 @@ class BrowserTest(unittest.TestCase):
                 page.click("[data-cards-tab=map]")
                 self.assertEqual(page.locator("#card-samples .card-sample").count(), 3)
                 self.assertEqual(errors, [])
+
+    def test_settings_tabs_fit_on_one_row_on_desktop_in_all_languages(self):
+        page = self.page
+        page.set_viewport_size({"width": 900, "height": 640})
+        page.click("#settings-button")
+        for language in fixtures.whfm_texts.languages():
+            page.evaluate("language => {setDisplay({language});return displaySave;}", language["code"])
+            for font in ("", "Arial, sans-serif"):
+                sizes = page.evaluate("""font => {
+                    const tabs = $$("#settings-form [data-tab]");
+                    tabs.forEach(tab => tab.style.fontFamily = font);
+                    return [tabs.length, new Set(tabs.map(tab => tab.getBoundingClientRect().top)).size,
+                            $("#settings-form").scrollWidth <= $("#settings-form").clientWidth];
+                }""", font)
+                self.assertEqual(sizes, [6, 1, True], (language["code"], font))
+        page.set_viewport_size({"width": 780, "height": 640})
+        self.assertEqual(page.locator("#settings-dialog").bounding_box()["width"], 640)
+        page.keyboard.press("Escape")
+        gallery = page.locator(".nav-svg:has(+ span[data-i18n=online_gallery]) svg")
+        self.assertEqual(gallery.evaluate("svg => {const b=svg.getBBox(); return b.y+b.height/2}"), 12)
 
     def test_cards_settings_tabs_keep_size_and_match_the_gallery_card(self):
         page = self.page

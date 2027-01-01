@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 from zipfile import ZipFile, ZipInfo
 
 from . import __version__, gallery, importing, package, sharing, updates
-from .library import LibraryError
+from .library import MAP_NAMES, LibraryError
 
 WEB_ROOT = Path(__file__).resolve().parent.parent / "web"
 MAX_IMAGE = 64 * 1024 * 1024
@@ -389,8 +389,12 @@ class Handler(BaseHTTPRequestHandler):
         with self.server.check_lock:
             if archive != str(self.server.library.archive):
                 raise LibraryError("import_expired")
-            if ticket is not None and (archive, session, ticket, length) != self.server.upload_ticket:
-                raise LibraryError("import_expired")
+            selection = None
+            if ticket is not None:
+                issued = self.server.upload_ticket
+                if not issued or (archive, session, ticket, length) != issued[:4]:
+                    raise LibraryError("import_expired")
+                selection = issued[4]
             if session:
                 if key in self.server.import_checks or self.server.cancelled_imports.get(key, 0) > time.monotonic():
                     raise LibraryError("import_expired")
@@ -416,12 +420,12 @@ class Handler(BaseHTTPRequestHandler):
                 except BaseException:
                     stream.close()
                     raise
-            return self.receive_import(query, length, check, number, stream=stream)
+            return self.receive_import(query, length, check, number, stream=stream, selection=selection)
         finally:
             with self.server.check_lock:
                 self.server.import_checks.pop(key, None)
 
-    def receive_import(self, query, length, check, number, *, stream=None, gallery_item=None):
+    def receive_import(self, query, length, check, number, *, stream=None, gallery_item=None, selection=None):
         source = self.rfile if stream is None else stream
         archive = query["archive"][0]
         session = query.get("session", [None])[0]
@@ -444,22 +448,35 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 remaining = 0 if gallery_item is not None else length
                 progress(0, length * 2)
-                while remaining:
+
+                def read(size):
+                    nonlocal remaining
                     check()
-                    block = source.read(min(remaining, sharing.CHUNK))
+                    block = source.read(size)
                     if not block:
                         self.upload_remaining = 0
                         raise LibraryError("import_invalid")
                     remaining -= len(block)
                     if stream is None:
                         self.upload_remaining = remaining
-                    raw.write(block)
                     progress(length - remaining, length * 2)
+                    return block
+
+                downloads = None
+                if selection:
+                    variants, downloads = package.pack_variants(raw, selection, read, check)
+                    check()
+                    if variants["choices"] or not variants["indices"]:
+                        raw.close()
+                        return self.respond({"variants": variants})
+                else:
+                    while remaining:
+                        raw.write(read(min(remaining, sharing.CHUNK)))
                 raw.flush()
                 def checked(count, total):
                     progress(total + count, 2 * total)
 
-                plan = importing.Import(server.library, archive, raw, checked, check=check,
+                plan = importing.Import(server.library, archive, raw, checked, check=check, downloads=downloads,
                                         gallery_label=gallery_item.get("gallery_label") if gallery_item else None)
                 if gallery_item is not None:
                     try:
@@ -479,6 +496,12 @@ class Handler(BaseHTTPRequestHandler):
             # Keep the last usable preview until the replacement response has been sent.
             try:
                 check()
+                if selection:
+                    variants["entries"] = []
+                    for entry in plan.manifest["entries"]:
+                        meta = entry["metadata"]
+                        variants["entries"].append({"digest": meta["digest"], "map": MAP_NAMES.resolve(meta), "map_id": meta["map_id"]})
+                    plan.preview["variants"] = variants
                 self.respond({"id": key, "changes": plan.changes, **plan.preview})
                 with server.check_lock:
                     try:
@@ -948,12 +971,13 @@ class Handler(BaseHTTPRequestHandler):
                         self.server.preview_number += 1
                         number = self.server.preview_number
                     self.check_upload(key[0], body.get("size"))
+                    selection = package.variant_selection(body["variants"], body["size"]) if "variants" in body else None
                     with self.server.check_lock:
                         if (number != self.server.preview_number or key[0] != str(self.server.library.archive)
                                 or self.server.cancelled_imports.get(key, 0) > time.monotonic()):
                             raise LibraryError("import_expired")
                         ticket = uuid.uuid4().hex
-                        self.server.upload_ticket = body["archive"], session, ticket, body["size"]
+                        self.server.upload_ticket = body["archive"], session, ticket, body["size"], selection
                     return self.respond({"ticket":ticket})
                 self.check_upload(body.get("archive"), body.get("size"))
                 return self.respond({})

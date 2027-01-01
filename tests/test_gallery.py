@@ -904,6 +904,50 @@ class GalleryTest(unittest.TestCase):
             browser.close()
 
     @unittest.skipUnless(os.environ.get("WHFM_BROWSER_TESTS") == "1", "enable headless browser checks")
+    def test_the_label_of_the_gallery_stands_once_in_the_import_preview(self):
+        from playwright.sync_api import sync_playwright
+        self.publish_variant(fixtures.sample("Castle"), pictures=[])
+
+        def with_labels(route):
+            response = route.fetch()
+            route.fulfill(response=response, json={**response.json(), "names": ["ModeOnly", "TEAM"], "labels": 2,
+                                                   "gallery_label": {"name": "Team", "as_list": True}})
+        with sync_playwright() as pw:
+            edge = Path(os.environ.get("WHFM_TEST_BROWSER", r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"))
+            browser = pw.chromium.launch(headless=True, **({"executable_path":str(edge)} if edge.is_file() else {}))
+            page = browser.new_page()
+            page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(self.url + "/") else route.abort())
+            page.route("**/api/gallery/preview", with_labels)
+            page.goto(self.url)
+            page.click('[data-pack-view="gallery"]')
+            page.click("#gallery-connect")
+            page.click('[data-gallery-category="map"]')
+            page.click('button[data-gallery-item="castle"]')
+            page.wait_for_selector("#import-apply:visible")
+            text = page.inner_text("#import-preview")
+            self.assertEqual((text.lower().count("team"), text.count("ModeOnly")), (1, 1), text)
+            browser.close()
+
+    @unittest.skipUnless(os.environ.get("WHFM_BROWSER_TESTS") == "1", "enable headless browser checks")
+    def test_gallery_detail_shows_the_text_of_mcc_for_a_name_from_the_game_files(self):
+        from playwright.sync_api import sync_playwright
+        self.publish_variant(fixtures.sample("Castle", description="$H1_GVAR_SLAYER_DESC"), pictures=[])
+        with sync_playwright() as pw:
+            edge = Path(os.environ.get("WHFM_TEST_BROWSER", r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"))
+            browser = pw.chromium.launch(headless=True, **({"executable_path":str(edge)} if edge.is_file() else {}))
+            page = browser.new_page()
+            page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(self.url + "/") else route.abort())
+            page.goto(self.url)
+            page.click('[data-pack-view="gallery"]')
+            page.click("#gallery-connect")
+            page.click('[data-gallery-category="map"]')
+            page.click(".gallery-card .card-visual")
+            page.wait_for_selector("#gallery-info-fields")
+            self.assertNotIn("GVAR", page.inner_text("#gallery-info-dialog"))
+            self.assertIn("Score points by killing opposing players.", page.inner_text("#gallery-info-description"))
+            browser.close()
+
+    @unittest.skipUnless(os.environ.get("WHFM_BROWSER_TESTS") == "1", "enable headless browser checks")
     def test_gallery_detail_card_pictures_and_exact_library_match(self):
         from playwright.sync_api import sync_playwright
         # A different original with the same title is already in the library.
@@ -1067,6 +1111,7 @@ class GalleryTest(unittest.TestCase):
             self.assertEqual(page.inner_text("#gallery-download-title"), "Download map")
             self.assertEqual(page.inner_text("#gallery-download-name"), "Castle")
             self.assertIn("New to your library", page.inner_text(".gallery-import-state"))
+            self.assertTrue(page.is_visible("#import-preview .share-counts"))
             self.assertFalse(self.library.state()["entries"])
             page.click("#import-apply")
             page.click("#import-close")
@@ -1075,6 +1120,7 @@ class GalleryTest(unittest.TestCase):
             page.click('[data-gallery-kind="map"]')
             page.click("[data-gallery-item]")
             page.wait_for_selector(".gallery-import-state.known")
+            self.assertEqual(page.locator("#import-preview .share-counts").count(), 0)
             self.assertTrue(page.is_hidden("#import-apply"))
             self.assertIn("Already in your library", page.inner_text("#import-preview"))
             self.assertEqual(page.inner_text("#import-cancel"), "Close")

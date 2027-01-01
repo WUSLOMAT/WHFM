@@ -3,6 +3,8 @@
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
+import posixpath
+import re
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -76,6 +78,13 @@ class WindowsDownloadTest(unittest.TestCase):
                 for module in ("web/packs.js", "web/gallery.js", "whfm/packs.py", "whfm/gallery.py", "whfm/gallery_layout.py"):
                     self.assertIn(module, package.namelist())
                 self.assertNotIn("WHFM-Daten.zip", package.namelist())
+                # Who reads the documents from the ZIP follows their links there as well.
+                documents = [name for name in package.namelist() if name.endswith(".md")]
+                self.assertIn("docs/start/pt-BR.md", documents)
+                for name in documents:
+                    for link in re.findall(r"\]\((?!https?:|mailto:|#)([^)#]+)", package.read(name).decode()):
+                        with self.subTest(document=name, link=link):
+                            self.assertIn(posixpath.normpath(posixpath.join(posixpath.dirname(name), link)), package.namelist())
                 self.assertEqual(package.read("runtime/python315._pth").splitlines(), [b"python315.zip", b".", b".."])
                 self.assertEqual(package.read("licenses/hacl.txt"), b"/* License */\n")
                 for credit in (b"Independent JPEG Group", b"FreeType Project", b"Berkeley", b"FriBidi", b"LGPL-2.1-or-later"):

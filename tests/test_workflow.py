@@ -2303,26 +2303,30 @@ class WorkflowTest(unittest.TestCase):
         saved = self.library.archive / "legacy-images" / "images" / entry / source.name
         self.assertEqual(saved.read_bytes(), source.read_bytes())
 
-    def test_small_zip_repair_cannot_authorize_deletion_of_high_resolution_backups(self):
+    def test_zip_repair_cannot_authorize_deletion_of_high_resolution_backups(self):
         from whfm import sharing
         from whfm.importing import Import
         entry = self.import_source()
         lib = self.library
-        folder = self.legacy_shot(entry, "portrait")
-        (folder / "portrait.png").write_bytes(picture((424, 1600)))
-        self.assertEqual(lib.migrate_images()["converted"], 1)
-        originals = lib.archive / "legacy-images" / "images" / entry
-        before = {p:p.read_bytes() for p in originals.iterdir()}
-        with closing(sharing.prepare(lib, selection=[entry])) as package:
-            package.file.seek(0)
-            payload = package.file.read()
-        lib.screenshot_path("portrait", "gr").unlink()
-        with closing(Import(lib, str(lib.archive), payload)) as plan:
-            plan.apply()
-        with Image.open(lib.screenshot_path("portrait", "gr")) as image:
-            self.assertEqual(image.size, (127, 480))
-        self.assertEqual(lib.cleanup_legacy_images()["deleted"], 0)
-        self.assertEqual({p:p.read_bytes() for p in originals.iterdir()}, before)
+        # With small pictures only those come back. At full size the large view does, but the card file is still another one.
+        for large, width, back in ((False, 424, (127, 480)), (True, 400, (400, 1600))):
+            with self.subTest(large=large):
+                shot = f"portrait-{width}"
+                folder = self.legacy_shot(entry, shot)
+                (folder / f"{shot}.png").write_bytes(picture((width, 1600)))
+                self.assertEqual(lib.migrate_images()["converted"], 1)
+                originals = lib.archive / "legacy-images" / "images" / entry
+                before = {p:p.read_bytes() for p in originals.iterdir()}
+                with closing(sharing.prepare(lib, selection=[entry], options={**sharing.OPTIONS, "large": large})) as package:
+                    package.file.seek(0)
+                    payload = package.file.read()
+                lib.screenshot_path(shot, "gr").unlink()
+                with closing(Import(lib, str(lib.archive), payload)) as plan:
+                    plan.apply()
+                with Image.open(lib.screenshot_path(shot, "gr")) as image:
+                    self.assertEqual(image.size, back)
+                self.assertEqual(lib.cleanup_legacy_images()["deleted"], 0)
+                self.assertEqual({p:p.read_bytes() for p in originals.iterdir()}, before)
 
     def test_cleanup_deletes_only_recorded_unchanged_files_with_a_complete_replacement(self):
         entry_id = self.import_source()
@@ -2791,8 +2795,9 @@ class WorkflowTest(unittest.TestCase):
             original.write_bytes(broken)
             state = self.library.scan()
             self.assertEqual([item["present"] for item in state["entries"][0]["originals"]], [False])  # so the page offers archiving
-            with self.assertRaisesRegex(LibraryError, "archive_changed"):
+            with self.assertRaisesRegex(LibraryError, "archive_changed") as caught:
                 self.library.install(entry_id)
+            self.assertEqual(caught.exception.values["path"], str(original))
             source_id = next(source["id"] for source in state["sources"] if source["path"] == str(self.source))
             state = self.library.archive_sources([source_id])["state"]
             self.assertEqual((original.read_bytes(), [item["present"] for item in state["entries"][0]["originals"]]), (self.original, [True]))

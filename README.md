@@ -1,6 +1,6 @@
 # Wuslo's Halo File Manager (WHFM)
 
-**0.33.0 · Windows x64 · [macOS browser preview](#macos-browser-preview)** · [What's new](CHANGELOG.md)
+**0.34.0 · Windows x64 · [macOS browser preview](#macos-browser-preview)** · [What's new](CHANGELOG.md)
 
 **Quick start** · [Español](docs/start/es.md) · [Français](docs/start/fr.md) · [Italiano](docs/start/it.md) · [Norsk bokmål](docs/start/nb.md) · [Polski](docs/start/pl.md) · [Português (Brasil)](docs/start/pt-BR.md) · [Русский](docs/start/ru.md)
 
@@ -20,7 +20,7 @@ Created by **Wuslomat (Wuslo)** · [Privacy and sharing](PRIVACY.md) · [Credits
 2. Double-click **WHFM.exe**. Windows may show **Unknown publisher** because the launcher is unsigned. Continue only if you downloaded the ZIP from this page. To be sure, compare its SHA-256 with the value on the release page.
 3. In **Settings → MCC & library**, check that WHFM found your MCC folder and the library you want to use.
 
-The Windows ZIP includes Python and Pillow. You can use your local library offline without an account. WHFM.exe requires .NET Framework 4.8 and uses Microsoft Edge WebView2 when available. Otherwise, WHFM opens your default browser. To open the browser interface directly, double-click **start.cmd** and leave the console open.
+The ZIP includes Python and Pillow. WHFM works offline without an account. WHFM.exe requires .NET Framework 4.8 and uses Microsoft Edge WebView2 when available. Otherwise, WHFM opens your default browser. To open the browser interface directly, double-click **start.cmd** and leave the console open.
 
 WHFM starts in the first supported language in your browser’s list, with English as the fallback. Under **Settings → Design → Language**, choose English, Spanish, French, German, Italian, Norwegian Bokmål, Polish, Brazilian Portuguese or Russian.
 
@@ -32,13 +32,15 @@ Choose **Online gallery → Load from GitHub**. Browse **Map variants → Halo 3
 2. Choose **Download and preview** on the card to see what the import would add. For packs, films and larger items, this is when WHFM downloads the ZIP.
 3. Review the changes and confirm. Opening a card alone adds nothing to your library. To play a map, [install it in your profile](#store-and-restore-a-map).
 
-**Load automatically when opened** is off by default. WHFM can reuse the catalog for up to five minutes. Use the refresh arrow to check for new entries immediately. See the [gallery guide](docs/guide.md#online-gallery) for larger pictures on maps you already have and for pack updates.
+**Load automatically when opened** is off by default. Use the refresh arrow to check for new entries. See the [gallery guide](docs/guide.md#online-gallery) for larger pictures on maps you already have and for pack updates.
 
 ## Store and restore a map
 
 1. In **MCC files**, open a map and click **Archive variant**. WHFM copies the file into your library and leaves the original in place.
 2. In **Library**, open the copy. Give it a name, add a note or paste a screenshot with **Ctrl+V**. Choose **Save details** to keep your text. Turn on stars under **Settings → Cards → General → Show ratings**.
 3. To put the map back in MCC, choose your profile and click **Install to**. If the file list is out of date, open **Settings → My files** in MCC.
+
+**Already have a file?** Choose `.mvar` maps or `.bin` game types under **Import / Export → Import**, or drop them on the WHFM window. Check the [import preview](docs/guide.md#import-map-and-game-type-files) and confirm. The originals stay where they are.
 
 **Check before deleting**
 
@@ -48,14 +50,14 @@ Choose **Online gallery → Load from GitHub**. Browse **Map variants → Halo 3
 
 ## Share a library
 
-Open **Import / Export → Export**. WHFM starts with all archived MCC map variants across games, even when filters hide them. Use the checkboxes to choose maps, game types or films by game. Click a number to search within a group, then use **Select visible** to toggle just the matching files.
+Open **Import / Export → Export**. WHFM starts with all archived MCC map variants across games, even when filters hide them. Select maps, game types or films by game. Click a number to search within a group, then use **Select visible** to toggle just the matching files.
 
 To share a folder, open it in **Library**, clear any unwanted filters, choose **Select visible** and click **Export**. Keep **Folders** checked to include the folder assignments. Labels, versions and pictures are optional. Ratings are off by default. If the selection has pictures, keep **Include pictures** checked and choose **Picture size**.
 
 - **Full size** (default) shares the large WebP copy in your library. A screenshot stored at 1920 × 1080 keeps that resolution.
 - **Small** limits pictures to 480 pixels on the longer side and leaves out game type labels. Use this for a smaller download or to share with someone using an earlier version.
 
-ZIPs with full-size pictures or game type labels require WHFM 0.33.0 or later. Check the minimum version and final download size in the preview. The [sharing guide](docs/guide.md#sharing-format) covers earlier versions, folder exports and space requirements. Allow room for a temporary copy of the ZIP during export and import.
+ZIPs with full-size pictures or game type labels require WHFM 0.33.0 or later. Check the download size and any version requirement in the preview. The [sharing guide](docs/guide.md#sharing-format) covers earlier versions, folder exports and space requirements. Allow space for a temporary copy of the ZIP.
 
 ![Export preview with synthetic data](docs/sharing.png)
 

@@ -32,7 +32,7 @@
       </div>
       <div class="nav-group" id="gallery-nav" hidden>
         <button type="button" class="nav-item nav-area" data-pack-view="gallery" aria-controls="packs-view">
-          <span class="nav-icon nav-svg" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 6.5h12a2.5 2.5 0 0 1 2.5 2.5v9a2.5 2.5 0 0 1-2.5 2.5H7A2.5 2.5 0 0 1 4.5 18V9A2.5 2.5 0 0 1 7 6.5zM4.8 18.8l4.7-4.6 3.5 3.3 3-2.7 5.2 4.7M7.5 3h10"/><circle cx="16.8" cy="10.8" r="1.1"/></svg></span><span data-i18n="online_gallery">Online gallery</span>
+          <span class="nav-icon nav-svg" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><g transform="translate(0 -1.5)"><path d="M7 6.5h12a2.5 2.5 0 0 1 2.5 2.5v9a2.5 2.5 0 0 1-2.5 2.5H7A2.5 2.5 0 0 1 4.5 18V9A2.5 2.5 0 0 1 7 6.5zM4.8 18.8l4.7-4.6 3.5 3.3 3-2.7 5.2 4.7"/><circle cx="16.8" cy="10.8" r="1.1"/></g></svg></span><span data-i18n="online_gallery">Online gallery</span>
         </button>
         <div class="nav-sub" id="gallery-categories" hidden>
           <button type="button" class="nav-item nav-kind" data-gallery-kind="pack" data-i18n="packs" hidden>Packs</button>
@@ -45,7 +45,7 @@
     <div class="sidebar-bottom">
       <button id="share-button" class="nav-item" data-title="share_title" data-label="share_title" aria-haspopup="dialog" aria-controls="share-dialog"><span class="nav-icon nav-svg" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 2v14m-4-4 4 4 4-4M15 18V4m-4 4 4-4 4 4"/></svg></span><span data-i18n="share_title">Import / Export</span></button>
       <button id="settings-button" class="nav-item"><span class="nav-icon">⚙</span><span data-i18n="settings">Settings</span></button>
-      <div class="version"><span>v0.33.0</span></div>
+      <div class="version"><span>v0.34.0</span></div>
       <div id="update-notice" hidden>
         <span id="update-message" role="status"></span>
         <a id="update-install" class="button primary small" hidden><span data-i18n="updates_install">Download and install update</span><span id="update-size"></span></a>
@@ -306,8 +306,9 @@
     </header>
     <section role="tabpanel" id="import-panel" aria-labelledby="import-button">
       <form id="import-form">
-        <label><span data-i18n="pack_zip">Choose a WHFM ZIP file</span>
-          <input type="file" id="import-file" accept=".zip,application/zip">
+        <label class="import-picker"><span data-i18n="pack_zip">WHFM ZIP or MCC files (.mvar, .bin)</span>
+          <input type="file" id="import-file" multiple accept=".zip,.mvar,.bin,application/zip">
+          <span class="muted" data-i18n="import_drop">Drop files here</span>
         </label>
         <div id="import-preview" aria-live="polite"></div>
         <label class="check pack-confirm" hidden><input type="checkbox" id="pack-confirm"><span></span></label>

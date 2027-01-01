@@ -217,7 +217,7 @@ function renderGalleryDetail(item, meta, pictures, large = {}) {
   const original = $("#gallery-info-original"), fields = $("#gallery-info-fields");
   original.textContent = meta.name;
   original.hidden = !meta.name || meta.name === item.name;
-  $("#gallery-info-description").textContent = [...new Set([item.description, meta.description].filter(Boolean))].join("\n\n");
+  $("#gallery-info-description").textContent = [...new Set([item.description, descriptionOf(meta)].filter(Boolean))].join("\n\n");
   fields.replaceChildren();
   const variant = {metadata:meta}, creator = creatorInfo(variant);
   const keys = isGametype(meta) ? ["base_mode", "creator"] : ["map", "creator", "map_id"];

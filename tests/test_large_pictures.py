@@ -255,7 +255,7 @@ class LargePicturesTest(unittest.TestCase):
         self.plan(self.library("other"), data)
 
     def test_a_large_view_above_two_megabytes_goes_along(self):
-        noise = Image.frombytes("RGB", (1920, 1400), random.Random(3).randbytes(1920 * 1400 * 3))
+        noise = Image.frombytes("RGB", (1920, 1080), random.Random(3).randbytes(1920 * 1080 * 3))
         data = BytesIO()
         noise.save(data, "WEBP", quality=100)
         self.assertGreater(len(data.getvalue()), sharing.MAX_PREVIEW)
@@ -266,7 +266,9 @@ class LargePicturesTest(unittest.TestCase):
         _, package = self.export("Fort")
         other = self.library("other")
         self.receive(other, package)
-        self.assertEqual(self.files(other), self.files(self.lib))
+        # Checksums: unittest works for hours on the difference of two pictures of this size.
+        names = lambda library: [tuple(hashlib.sha256(data).hexdigest() for data in pair) for pair in self.files(library)]
+        self.assertEqual(names(other), names(self.lib))
 
     def test_a_second_export_reads_the_large_views_without_decoding_them_again(self):
         _, first = self.export("Fort")
@@ -528,6 +530,42 @@ class LargePicturesTest(unittest.TestCase):
                     self.assertFalse(self.plan(other, data).changes)
                     self.assertEqual(self.plan(other, data).preview["conflicts"], [])
 
+    def test_two_packs_share_a_label_that_is_no_list(self):
+        """Both mark their maps as "Modded". Whoever takes one after the other finds it on all of them."""
+        for name, own in (("Fort", "Crazy"), ("Hill", "League")):
+            self.lib.label_entries([self.keys[name]], name=own, as_list=True)
+        self.lib.label_entries([self.keys["Fort"], self.keys["Hill"]], name="Modded", as_list=False)
+        packs = {name: self.export(name, pack={"name": name})[1] for name in ("Fort", "Hill")}
+        singles = {name: self.export(name)[1] for name in packs}
+
+        def labels(library):
+            state = library.state()
+            names = {label["id"]: (label["name"], label["as_list"]) for label in state["labels"]}
+            return {entry["metadata"]["name"]: {names[key] for key in entry["label_ids"]} for entry in state["entries"]}
+        expected = {"Fort": {("Crazy", True), ("Modded", False)}, "Hill": {("League", True), ("Modded", False)}}
+        for number, order in enumerate(((packs["Fort"], packs["Hill"]), (packs["Hill"], packs["Fort"]), (singles["Fort"], packs["Hill"]), (singles["Hill"], *packs.values()))):
+            with self.subTest(order=number):
+                other = self.library(f"order-{number}")
+                for data in order:
+                    plan = self.receive(other, data)
+                self.assertEqual(labels(other), expected)
+                self.assertNotIn("label", {conflict["field"] for conflict in plan.preview["conflicts"]})
+                self.assertFalse(self.plan(other, order[-1]).changes)
+        # A list of one's own with that name stays as it is, and so does a label that somebody took off a map.
+        for as_list in (True, False):
+            with self.subTest(own_list=as_list):
+                other = self.library(f"own-{as_list}")
+                self.receive(other, self.export("Fort", labels=False)[1])
+                self.receive(other, self.export("Mode", labels=False)[1])
+                fort = next(entry["id"] for entry in other.state()["entries"] if entry["metadata"]["name"] == "Fort")
+                other.label_entries([fort], name="Modded", as_list=as_list)
+                if not as_list:
+                    other.label_entries([fort], remove=[other.state()["labels"][0]["id"]])
+                plan = self.receive(other, packs["Hill"])
+                self.assertEqual(labels(other)["Hill"], {("League", True)} if as_list else expected["Hill"])
+                self.assertEqual(labels(other)["Fort"], {("Modded", True)} if as_list else set())
+                self.assertEqual(("Modded", "label") in {(c["name"], c["field"]) for c in plan.preview["conflicts"]}, as_list)
+
     def test_the_same_edition_of_a_pack_brings_the_large_pictures(self):
         small, first = self.export("Fort", "Mode", large=False, pack={"name": "Set"})
         small.project.commit(self.lib, str(self.lib.archive))
@@ -563,6 +601,135 @@ class LargePicturesTest(unittest.TestCase):
         self.assertEqual(self.snapshot(other.archive), before)
         self.receive(other, self.export("Fort")[1])
         self.assertEqual(self.files(other), self.files(self.lib))
+
+    def test_who_passes_a_received_small_picture_on_is_told(self):
+        other = self.library("other")
+        self.receive(other, self.export("Fort", "Hill", large=False)[1])
+        hill = next(entry["id"] for entry in other.state()["entries"] if entry["metadata"]["name"] == "Hill")
+        other.add_screenshot(hill, "preview.webp", scene((320, 180), 6))  # small, but all there is of one's own
+        # Smaller than the small size from the start: whoever sent it had no larger one.
+        self.lib.add_screenshot(self.keys["Mode"], "tiny.png", scene((400, 225), 5))
+        self.receive(other, self.export("Mode")[1])
+        self.assertNotIn("small_only", self.export("Mode", library=other)[0].preview)
+        package, data = self.export("Fort", "Hill", library=other)
+        self.assertEqual(package.preview["small_only"], ["Fort", "Fort"])
+        self.assertEqual((package.preview["pictures"], self.manifest(data)[0]["format"]), (3, 1))
+        self.assertNotIn("small_only", self.export("Fort", library=other, large=False)[0].preview)
+        self.receive(other, self.export("Fort")[1])
+        self.assertNotIn("small_only", self.export("Fort", library=other)[0].preview)
+
+    def test_labels_from_the_gallery_join_those_in_the_package(self):
+        self.lib.label_entries([self.keys["Mode"]], name="Fun", as_list=True)
+        self.lib.label_entries([self.keys["Mode"]], name="Note", as_list=False)
+        _, data = self.export("Mode")
+        for extra, expected in (({"name": "OG", "as_list": True}, {("Fun", True), ("Note", False), ("OG", True)}),
+                                ({"name": "fun", "as_list": False}, {("Fun", True), ("Note", False)})):
+            with self.subTest(extra=extra["name"]):
+                other = self.library("with-" + extra["name"])
+                plan = Import(other, str(other.archive), data, gallery_label=extra)
+                self.addCleanup(plan.close)
+                self.assertEqual(plan.preview["gallery_label"]["name"].casefold(), extra["name"].casefold())
+                state = plan.apply()
+                self.assertEqual({(label["name"], label["as_list"]) for label in state["labels"]}, expected)
+                self.assertEqual(len(state["entries"][0]["label_ids"]), len(expected))
+
+    def test_a_large_view_that_is_none_is_left_out(self):
+        """No larger than the small one, or of another shape: then the small picture is all there is."""
+        folder = self.lib.create_folder("map", "Forts")["folder_id"]
+        self.lib.move_to_folder([self.keys["Fort"]], folder)
+        self.lib.edit_folder(folder, "Forts", cover=self.lib.convert_folder_cover(scene((1920, 1080), 4)))
+        cover = self.lib.folder_image_path(self.lib.state()["folders"][0]["cover_id"])
+        before = self.snapshot(self.lib.archive)
+        _, data = self.export("Fort")
+        manifest, _ = self.manifest(data)
+        self.assertEqual(len(manifest["large"]), 3)
+        for name, size in (("smaller", (64, 36)), ("as large", (480, 270)), ("square", (1000, 1000)), ("upright", (1080, 1920))):
+            with self.subTest(name):
+                def replace(manifest, files):
+                    for target in manifest["large"].values():
+                        files[target] = webp(size, 9)
+                        manifest["files"][target] = self.facts(files[target])
+                steps = []
+                other = self.library(name)
+                plan = Import(other, str(other.archive), self.changed(data, replace), lambda count, total: steps.append((count, total)))
+                self.addCleanup(plan.close)
+                self.assertEqual(steps[-1], (12, 12))
+                plan.apply()
+                self.assertEqual([size_of(large) for large, _ in self.files(other)], [(480, 270)] * 2)
+                self.assertFalse(self.plan(self.lib, self.changed(data, replace)).changes)
+        self.assertEqual(self.snapshot(self.lib.archive), before)
+        self.assertTrue(cover.is_file())
+
+    def test_a_narrow_picture_with_one_file_for_every_size_comes_back_whole(self):
+        for seed in (6, 7):
+            self.lib.add_screenshot(self.keys["Hill"], f"{seed}.png", scene((450, 1200), seed))
+        own = [large for large, small in self.files(self.lib, "Hill") if large == small]
+        self.assertEqual([size_of(data) for data in own], [(450, 1200)] * 2)
+        _, data = self.export("Hill")
+        self.assertFalse(self.plan(self.lib, data).changes)
+        gone, broken = (self.lib.screenshot_path(shot["id"]) for shot in self.shots(self.lib, "Hill"))
+        gone.unlink()
+        broken.write_bytes(own[1][:900])
+        plan = self.receive(self.lib, data)
+        self.assertEqual((plan.preview["pictures"], plan.preview["enlarged"], plan.preview["kept"]), (2, 2, [str(broken)]))
+        self.assertEqual([(large, size_of(small)) for large, small in self.files(self.lib, "Hill")], [(own[0], (180, 480)), (own[1], (180, 480))])
+        self.assertFalse(self.plan(self.lib, data).changes)
+
+    def test_a_folder_picture_and_color_come_into_an_empty_folder_and_a_lost_one_comes_back(self):
+        folder = self.lib.create_folder("map", "Forts", color="green")["folder_id"]
+        self.lib.move_to_folder([self.keys["Fort"]], folder)
+        self.lib.edit_folder(folder, "Forts", color="green", cover=self.lib.convert_folder_cover(scene((1920, 1080), 4)))
+        own = self.lib.folder_image_path(self.lib.state()["folders"][0]["cover_id"]).read_bytes()
+        _, plain = self.export("Fort")
+        _, pack = self.export("Fort", "Hill", pack={"name": "Set"})
+        picture = lambda lib: lib.folder_image_path(lib.state()["folders"][0]["cover_id"])
+        for name, data in (("data", plain), ("pack", pack)):
+            with self.subTest(name):
+                other = self.library("empty-" + name)
+                other.create_folder("map", "Forts")
+                self.receive(other, data)
+                self.assertEqual((other.state()["folders"][0]["color"], picture(other).read_bytes()), ("green", own))
+                picture(other).unlink()
+                plan = self.receive(other, plain)
+                self.assertEqual((plan.preview["pictures"], plan.preview["enlarged"], plan.preview["conflicts"]), (1, 0, []))
+                self.assertEqual(picture(other).read_bytes(), own)
+                self.assertFalse(self.plan(other, plain).changes)
+        # A folder with maps keeps what it has, also from a pack.
+        other = self.library("filled")
+        self.receive(other, self.export("Fort", pictures=False)[1])
+        self.assertIsNone(other.state()["folders"][0]["cover_id"])
+        folder = other.state()["folders"][0]["id"]
+        other.edit_folder(folder, "Forts", color="blue", cover=other.convert_folder_cover(scene((800, 450), 7)))
+        mine = picture(other).read_bytes()
+        self.receive(other, pack)
+        self.assertEqual((other.state()["folders"][0]["color"], picture(other).read_bytes()), ("blue", mine))
+
+    def test_the_progress_of_an_edition_already_there_reaches_its_end(self):
+        folder = self.lib.create_folder("map", "Forts")["folder_id"]
+        self.lib.move_to_folder([self.keys["Fort"]], folder)
+        self.lib.edit_folder(folder, "Forts", cover=self.lib.convert_folder_cover(scene((1920, 1080), 4)))
+        _, data = self.export("Fort", pack={"name": "Set"})
+        other = self.library("other")
+        for status in ("new", "same"):
+            steps = []
+            plan = Import(other, str(other.archive), data, lambda count, total: steps.append((count, total)))
+            self.addCleanup(plan.close)
+            self.assertEqual((plan.preview["pack"]["status"], steps[-1]), (status, (12, 12)))
+            self.assertEqual([count for count, _ in steps], sorted(count for count, _ in steps))
+            plan.apply()
+            self.assertEqual(steps[-1][0], steps[-1][1])
+
+    def test_a_picture_that_contradicts_its_checksum_is_not_indexed(self):
+        shot = self.shots(self.lib)[0]
+        small = self.lib.screenshot_path(shot["id"], "480")
+        with self.lib.db() as db:
+            db.execute("DELETE FROM screenshot_thumbnails WHERE shot_id=?", (shot["id"],))
+        good = small.read_bytes()
+        for data, expected in ((webp((480, 270), 9), 0), (good, 1)):
+            small.write_bytes(data)
+            self.lib.index_thumbnails()
+            with self.lib.db() as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM screenshot_thumbnails WHERE shot_id=?", (shot["id"],)).fetchone()[0], expected)
 
     def test_wrong_packages_are_refused(self):
         _, data = self.export("Fort")
@@ -638,6 +805,18 @@ class LargePicturesTest(unittest.TestCase):
         with self.assertRaisesRegex(LibraryError, "import_invalid"):
             self.plan(self.library("old"), self.changed(data, edit(3)))
         self.receive(self.library("new"), self.changed(data, edit(6, large={})))
+
+    def test_folder_picture_estimate_uses_the_long_edge_and_does_not_count_missing_files(self):
+        folder = self.lib.create_folder("map", "Forts")["folder_id"]
+        for cover in (webp((300, 240), lossless=True), webp((270, 960)), webp((650, 400), exif=b"test")):
+            saved = self.lib.edit_folder(folder, "Forts", cover=cover)["folders"][0]
+            edge = max(size_of(cover))
+            expected = {"480": len(cover)} if edge <= 480 else {"480": round(len(cover) * 480 / edge), "gr": len(cover)}
+            self.assertEqual(saved["cover_bytes"], expected)
+            self.lib.folder_image_path(saved["cover_id"]).unlink()
+            refreshed = self.lib.state()["folders"][0]
+            self.assertEqual(refreshed["cover_bytes"], {})
+            self.assertEqual(refreshed["revision"], saved["revision"])
 
     def test_the_state_names_the_size_of_both_files(self):
         for shot, (large, small) in zip(self.shots(self.lib), self.files(self.lib), strict=True):

@@ -14,7 +14,8 @@ from desktop import build as desktop
 
 ROOT = Path(__file__).resolve().parent
 DOCS = ("README.md", "CHANGELOG.md", "TRANSLATING.md", "docs/guide.md", "docs/library.png", "docs/sharing.png",
-        "desktop/README.md", "docs/macos.md", "PRIVACY.md", "THIRD_PARTY.md", "web/brand/README.md")
+        "desktop/README.md", "docs/macos.md", "PRIVACY.md", "THIRD_PARTY.md", "web/brand/README.md",
+        *(f"docs/start/{language}.md" for language in ("es", "fr", "it", "nb", "pl", "pt-BR", "ru")))
 # https://www.python.org/downloads/release/python-3153/
 # https://pypi.org/project/pillow/12.3.0/#files
 PYTHON = ("https://www.python.org/ftp/python/3.15.3/python-3.15.3-embed-amd64.zip",

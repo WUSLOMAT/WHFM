@@ -370,6 +370,8 @@ class Writer:
             data = large_picture(source, known=bool(expected))
         except (ImageError, OSError) as error:
             return ImageError(str(error))
+        if data is None and shot and shot["received"]:
+            return ImageError("received_small")  # who passes it on would take it for the full size
         return data and (data, data is source, bool(expected))
 
     def large(self, root, file, name, shot, path, found):
@@ -636,6 +638,12 @@ def prepare(library, types=None, archive=None, *, selection=None, options=None, 
         if options["pictures"]:
             with library.db() as db:
                 medium = dict(db.execute("SELECT shot_id, relative_path FROM screenshot_variants WHERE name='960'"))
+                # As in an import: small from a package, one file for every size and no checksum of WHFM's own making. A picture
+                # below the small size was never reduced, so the sender had no larger one either.
+                received = {row[0] for row in db.execute("""SELECT id FROM screenshots s WHERE filename='preview.webp' AND relative_path=thumbnail_path
+                    AND NOT EXISTS (SELECT 1 FROM screenshot_files f WHERE f.shot_id=s.id AND f.path=s.relative_path)
+                    AND NOT EXISTS (SELECT 1 FROM screenshot_variants v WHERE v.shot_id=s.id AND v.name='gr' AND max(v.width, v.height) < ?)""",
+                    (SMALL_EDGE,))}
                 checksums = {}
                 for table in ("screenshot_files", "screenshot_thumbnails"):
                     for shot_id, path, value in db.execute(f"SELECT shot_id, path, digest FROM {table}"):
@@ -644,6 +652,7 @@ def prepare(library, types=None, archive=None, *, selection=None, options=None, 
                 for shot in entry["screenshots"]:
                     shot["medium_path"] = medium.get(shot["id"])
                     shot["checksums"] = checksums.get(shot["id"], {})
+                    shot["received"] = shot["id"] in received
         project = packs.Export(library, pack, selection, state, options, operation_id) if pack is not None else None
     # The uncompressed total and actual ZIP size must both fit the older reader. If just the directory
     # overhead breaks that limit, rebuild once with format 2. Formats 2 and 3 allow ZIP64.

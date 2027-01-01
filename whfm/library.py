@@ -23,7 +23,7 @@ from . import doubles, lists, rules, texts, versions
 from .films import HEADER_SIZE, parse_film
 from .games import GAMES, HALO2_SIZE, film_digest, film_header_size, parse_game_film, parse_game_variant, variant_digest
 from .hold import hold, release
-from .images import LARGE_SIZES, ImageError, make_folder_cover, make_variants, original_facts, target_size
+from .images import LARGE_SIZES, ImageError, cover_edge, make_folder_cover, make_variants, original_facts, target_size
 from .mapnames import MapNames
 from .names import LocalNames, XUID
 from .parser import READER, is_download, parse_variant
@@ -1450,6 +1450,10 @@ class Library:
             # The first screenshot is the title picture on the card.
             belongings["screenshots"] = by_entry("SELECT s.* FROM screenshots s LEFT JOIN screenshot_order o ON o.shot_id = s.id "
                                                  "ORDER BY o.position IS NULL, o.position, s.added_at, s.rowid")
+            # A local upload can itself be called preview.webp. Only received card files lack a local rendition checksum.
+            unnamed = {row[0] for row in db.execute("""SELECT id FROM screenshots s WHERE filename='preview.webp'
+                AND NOT EXISTS (SELECT 1 FROM screenshot_files f WHERE f.shot_id=s.id AND f.path=s.thumbnail_path)
+                AND NOT EXISTS (SELECT 1 FROM screenshot_variants v WHERE v.shot_id=s.id AND v.name='original')""")}
             variants, sizes = {}, {}
             for item in db.execute("SELECT shot_id, name, width, height, relative_path FROM screenshot_variants ORDER BY shot_id, name"):
                 shown = item["name"] in ("480", "960", "gr")
@@ -1469,6 +1473,8 @@ class Library:
                     entry[table] = items.get(entry["id"], [])
                 entry["installations"] = [item for item in entry["installations"] if installed(item)]
                 for shot in entry["screenshots"]:
+                    if shot["id"] in unnamed:
+                        shot["unnamed"] = True
                     shot["variants"] = variants.get(shot["id"], {})
                     shot["bytes"] = sizes.get(shot["id"], {})  # an export tells beforehand how large it gets
                     if not picture_there(shot["thumbnail_path"]):
@@ -1521,6 +1527,8 @@ class Library:
                     given.setdefault(row["label_id"], []).append(entry_id)
             for folder in folders:
                 folder["games"] = allowed.get(folder["id"], [])
+                if folder["cover_id"]:
+                    folder["cover_bytes"] = self.cover_bytes(folder["cover_id"])
                 folder["revision"] = versions.stamp([folder[key] for key in FOLDER_FIELDS] + [sorted(filed.get(folder["id"], []))])
             plain = {row[0] for row in db.execute("SELECT label_id FROM plain_labels")}
             labels = [dict(row, as_list=row["id"] not in plain) for row in db.execute(
@@ -2133,6 +2141,24 @@ class Library:
         if path.resolve() != path:
             raise LibraryError("file_access")
         return path
+
+    def cover_bytes(self, cover_id):
+        """A folder has just one file. Estimate its smaller copy without decoding or resizing on each refresh."""
+        from .sharing import SMALL_EDGE
+        try:
+            path = self.cover_file(cover_id)
+            facts = path.lstat()
+            if not S_ISREG(facts.st_mode):
+                return {}
+            with path.open("rb", buffering=0) as file:
+                edge = cover_edge(file.read(30))
+        except (LibraryError, OSError, RuntimeError):
+            return {}
+        if not edge:
+            return {}
+        if edge <= SMALL_EDGE:
+            return {"480": facts.st_size}
+        return {"480": round(facts.st_size * SMALL_EDGE / edge), "gr": facts.st_size}
 
     def folder_image_path(self, cover_id):
         with self.db() as db:
@@ -2858,7 +2884,7 @@ class Library:
             data = source.read_bytes()
             if hashlib.sha256(data).hexdigest() != original["raw_digest"]:
                 self.original_checked(self.archive, original, before, False)
-                raise LibraryError("archive_changed")
+                raise LibraryError("archive_changed", path=str(source))
             folder.mkdir(parents=True, exist_ok=True)
             if target == "temporary":
                 # MCC names its temporary files "asq" + 8 zeros + the Unix time in hex (measured on 98 files: the time equals
@@ -2924,7 +2950,7 @@ class Library:
         self.record_check(root, name, valid)
         return valid
 
-    def require_original(self, archive, original):
+    def require_original(self, archive, original, *, show_path=True):
         """Before an installation: the original is whole and has no second name, through which it could change."""
         path = archive / original["relative_path"]
         if not path.is_file():
@@ -2934,6 +2960,8 @@ class Library:
         except OSError:  # held by another program, a virus scanner for example: nothing says that it changed
             raise LibraryError("file_access", path=str(path)) from None
         if not self.verified_original(archive, original):
+            if show_path:
+                raise LibraryError("archive_changed", path=str(path))
             raise LibraryError("archive_changed")
 
     def holds(self, db, entry_id, archive=None, required_raw=None):
@@ -3030,7 +3058,7 @@ class Library:
                 raise LibraryError("archive_missing") from None
             if hashlib.sha256(data).hexdigest() != original["raw_digest"]:
                 self.original_checked(self.archive, original, before, False)
-                raise LibraryError("archive_changed")
+                raise LibraryError("archive_changed", path=str(source))
             folder = root / reclaimer.FOLDERS[kind]
             self.require_listing(folder)
             self.target_files(folder, ".json")
@@ -3057,7 +3085,7 @@ class Library:
     @contextmanager
     def installation_copy(self, archive, original, target, progress):
         """Keep the unfinished copy out of MCC and Reclaimer. Other libraries can use this folder too."""
-        self.require_original(archive, original)
+        self.require_original(archive, original, show_path=False)
         source = archive / original["relative_path"]
         before = file_identity(source)
         part = target.with_name(f"{uuid.uuid4().hex}.whfm-part")
@@ -3642,9 +3670,9 @@ class Library:
                         continue
                     data = sharing.read_file(self.archive, relative, 64 * 1024 * 1024)
                     preview = sharing.thumbnail(data, generated)
-                    prior = db.execute("SELECT digest FROM screenshot_thumbnails WHERE shot_id=? AND path=?",
-                                       (shot_id, relative)).fetchone()
-                    if prior and prior[0] != sharing.digest(data):
+                    prior = db.execute("""SELECT digest FROM screenshot_thumbnails WHERE shot_id=? AND path=?
+                        UNION SELECT digest FROM screenshot_files WHERE shot_id=? AND path=?""", (shot_id, relative) * 2).fetchall()
+                    if any(row[0] != sharing.digest(data) for row in prior):
                         continue
                     indexed.append((shot_id, relative, sharing.digest(data)))
                     previews.append((shot_id, sharing.digest(preview)))

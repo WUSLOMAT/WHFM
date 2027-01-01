@@ -135,8 +135,7 @@ function exportLarge() {
   return $("#export-picture-size").hidden || $("#export-form").elements.large.value === "full";
 }
 
-function pictureBytes(entry) {
-  const large = exportLarge();
+function pictureBytes(entry, large) {
   return entry.screenshots.reduce((sum, {variants:{gr}, bytes}) =>
     sum + (bytes[480] || 0) + (large && gr && Math.max(gr.width, gr.height) > 480 ? bytes.gr : 0), 0);
 }
@@ -178,35 +177,43 @@ function updateExportChoices() {
     number.textContent = total === count ? t("game_all") + " " + total : t("export_of", {count, total});
     number.setAttribute("aria-label", number.title + " · " + number.textContent);
   }
-  optionNames();
-  const pictures = $("#export-form").elements.pictures.checked;
+  const options = $("#export-form").elements, included = [...exportChosen].map(id => exportEntries.get(id));
+  const folderIds = new Set(included.map(entry => entry.folder_id));
+  const folders = state.folders.filter(folder => folderIds.has(folder.id));
+  const covers = options.folders.checked ? folders.filter(folder => folder.cover_id) : [];
+  const selected = selectedOptionNames(included, folders, covers);
+  optionNames(selected);
+  $("#export-picture-size").hidden = !options.pictures.checked || !selected.pictures.length;
+  const large = exportLarge();
   let size = 0;
-  for (const id of exportChosen) {
-    const entry = exportEntries.get(id);
-    size += (entry.metadata.size || 0) + (pictures ? pictureBytes(entry) : 0);
+  for (const entry of included) {
+    size += (entry.metadata.size || 0) + (options.pictures.checked ? pictureBytes(entry, large) : 0);
+  }
+  if (options.pictures.checked) {
+    for (const {cover_bytes: bytes} of covers) {
+      size += (bytes?.[480] || 0) + (large ? bytes?.gr || 0 : 0);
+    }
   }
   $("#export-size").textContent = t("export_estimate", {size:packageSize(size)});
   $("#export-create").hidden = false;
   $("#export-create").disabled = !exportChosen.size;
 }
 
-function optionNames(names) {
-  if (!names) {
-    const grouped = exportChosen;
-    const included = [...grouped].map(id => exportEntries.get(id));
-    const folders = new Set(included.map(e => e.folder_id)), labels = new Set(included.flatMap(e => e.label_ids));
-    names = {folders: state.folders.filter(f => folders.has(f.id)).map(f => f.name),
-      labels: state.labels.filter(l => labels.has(l.id)).map(l => l.name), groups: []};
-    names.ratings = included.filter(entry => entry.rating).map(exportName);
-    const covers = $("#export-options [name=folders]").checked ? state.folders.filter(f => folders.has(f.id) && f.cover_id).map(f => f.name) : [];
-    names.pictures = [...included.filter(e => e.screenshots.length).map(exportName), ...covers];
-    $("#export-picture-size").hidden = !$("#export-form").elements.pictures.checked || !names.pictures.length;
-    for (const group of state.version_groups) {
-      const shown = group.members.filter(m => grouped.has(m.entry_id));
-      const versions = shown.map(m => m.designation).filter(Boolean).join(", ");
-      if (shown.length) names.groups.push(versions ? `${group.name} (${versions})` : group.name);
-    }
+function selectedOptionNames(included, folders, covers) {
+  const labels = new Set(included.flatMap(e => e.label_ids));
+  const names = {folders: folders.map(f => f.name),
+    labels: state.labels.filter(l => labels.has(l.id)).map(l => l.name), groups: []};
+  names.ratings = included.filter(entry => entry.rating).map(exportName);
+  names.pictures = [...included.filter(e => e.screenshots.length).map(exportName), ...covers.map(f => f.name)];
+  for (const group of state.version_groups) {
+    const shown = group.members.filter(m => exportChosen.has(m.entry_id));
+    const versions = shown.map(m => m.designation).filter(Boolean).join(", ");
+    if (shown.length) names.groups.push(versions ? `${group.name} (${versions})` : group.name);
   }
+  return names;
+}
+
+function optionNames(names) {
   for (const key of ["folders", "labels", "groups", "ratings", "pictures"]) {
     const option = $("#export-form").elements[key];
     $("small", option.closest("label")).textContent = option.checked ? names[key].join(" · ") : "";
@@ -300,7 +307,7 @@ function filmNotices(systems) {
 }
 
 function exportDetails(item) {
-  const values = [["description_heading", item.description],
+  const values = [["description_heading", ownDescription(item.description)],
     ["folder", item.folder && (item.color ? item.folder + " (" + t("color_" + item.color) + ")" : item.folder)],
     ["folder_games", item.folder_games?.map(gameLabel).join(" · ")],
     ["export_list_labels", item.labels.filter(name => !item.plain_labels.includes(name)).join(" · ")],
@@ -373,14 +380,14 @@ async function prepareExport(event) {
     }
     exportId = result.id;
     const {maps, gametypes, films, pictures, skipped, names, images} = result;
-    const summary = t("export_summary", {maps, gametypes, films, pictures});
+    const summary = countBox(countRows(t("export_summary"), {maps, gametypes, films, pictures}));
     const rows = skipped.map(item => `<li>${escapeHTML(item.name)} · ${escapeHTML(t("export_" + item.reason))}</li>`).join("");
     optionNames(names);
     const list = result.items.map(exportDetails).join("");
     const source = file => `/api/export/image/${result.id}/${file}`;
     const shots = images.map(({file, large, name}) => `<button type="button" data-large="${source(large || file)}"><img loading="lazy" alt="" src="${source(file)}"><span>${escapeHTML(name)}</span></button>`).join("");
     const listed = items => `<ul>${items.map(name => `<li>${escapeHTML(name)}</li>`).join("")}</ul>`;
-    preview.innerHTML = packSummary(result) + `<p><strong>${escapeHTML(bound(summary))}</strong></p>
+    preview.innerHTML = packSummary(result) + summary + `
       ${result.omitted_gametype_labels?.length ? `<div class="notice"><strong>${escapeHTML(t("export_local_gametype_labels"))}</strong>${listed(result.omitted_gametype_labels)}</div>` : ""}
       ${result.small_only?.length ? `<div class="notice"><strong>${escapeHTML(t("export_small_only"))}</strong>${listed([...new Set(result.small_only)])}</div>` : ""}
       ${rows ? `<div class="blocked"><strong>${escapeHTML(t("export_skipped"))}</strong><ul>${rows}</ul></div>` : ""}
@@ -500,15 +507,30 @@ function clearImport() {
 // A number stays on one line with its word or unit; a line may only end after a dot.
 const bound = text => text.replace(/ (?=·)|(?<!·) (?=\d)|(?<=\d) /g, "\u00a0");
 
+// Each translated part pairs a label with its own number. Keep the order chosen by the translator.
+function countRows(text, values) {
+  return text.split("·").map(part => {
+    const token = part.match(/\{(\w+)\}/);
+    if (!token) return "";
+    const key = token[1], value = values[key];
+    if (!value && key !== "added" && key !== "known") return "";
+    const label = part.replace(token[0], "").trim().replace(/\s*:$/, "");
+    return `<dt>${escapeHTML(label)}</dt><dd><strong>${escapeHTML(value)}</strong></dd>`;
+  }).join("");
+}
+
+function countBox(rows, heading = "", assignments = "") {
+  if (!rows) return "";
+  const extra = assignments ? `<h4>${escapeHTML(heading)}</h4><dl>${assignments}</dl>` : "";
+  return `<div class="share-counts"><dl>${rows}</dl>${extra}</div>`;
+}
+
 function importSummary(result) {
   const {enlarged = 0} = result;
-  const summary = t("import_summary", {added:result.new, known:result.known, pictures:result.pictures - enlarged})
-    + (enlarged ? " · " + t("import_enlarged", {count:enlarged}) : "");
-  // Each assignment in the translation has its own placeholder and is separated by a middle dot.
+  const rows = countRows(t("import_summary"), {added:result.new, known:result.known, pictures:result.pictures - enlarged})
+    + countRows(t("import_enlarged"), {count:enlarged});
   const [heading, ...parts] = t("import_links").split("·");
-  const shown = parts.filter(part => result[part.match(/\{(\w+)\}/)?.[1]] > 0);
-  const links = [heading, ...shown].join("·").replace(/\{(\w+)\}/g, (_, key) => result[key]);
-  return `<p><strong>${escapeHTML(bound(summary))}</strong></p>` + (shown.length ? `<p>${escapeHTML(bound(links))}</p>` : "");
+  return countBox(rows, heading.trim(), countRows(parts.join("·"), result));
 }
 
 async function importProgress(key, operation) {
@@ -531,11 +553,85 @@ async function importProgress(key, operation) {
   finally { pending = false; }
 }
 
-async function prepareImport(galleryItem) {
+const variantFile = name => /\.(mvar|bin)$/i.test(name);
+
+async function variantUpload(files, games, signal) {
+  const sources = [], variants = [], skipped = [];
+  for (const file of files) {
+    signal.throwIfAborted();
+    let reason = !variantFile(file.name) ? "export_unknown" : file.size > 16 * 1024 ** 2 ? "export_too_large" : null;
+    if (!reason) {
+      // Check one file at a time. A file the browser cannot open must not cancel the rest of the selection.
+      try { if (!file.size || (await file.arrayBuffer()).byteLength !== file.size) reason = "error_source_unreadable"; }
+      catch { reason = "error_source_unreadable"; }
+    }
+    if (reason) skipped.push({name:file.name, reason});
+    else {
+      sources.push(file);
+      variants.push({kind:/\.mvar$/i.test(file.name) ? "map" : "gametype", size:file.size, game:games.get(file) || null});
+    }
+  }
+  signal.throwIfAborted();
+  return {sources, variants, skipped};
+}
+
+function variantNotices(upload, result) {
+  const skipped = [...upload.skipped, ...result.skipped.map(({index, reason}) => ({name:upload.sources[index].name, reason}))];
+  if (!skipped.length) return "";
+  const rows = skipped.map(({name, reason}) => `<li><bdi>${escapeHTML(name)}</bdi> · ${escapeHTML(t(reason))}</li>`).join("");
+  return `<div class="import-notice"><strong>${escapeHTML(t("import_skipped"))}</strong><ul>${rows}</ul></div>`;
+}
+
+function chooseVariantGames(preview, files, games, upload, variants) {
+  const rows = variants.choices.map(({index, games}) => {
+    const options = games.map(game => `<option value="${escapeHTML(game)}">${escapeHTML(gameLabel(game))}</option>`).join("");
+    return `<li><label><bdi>${escapeHTML(upload.sources[index].name)}</bdi>
+      <select data-variant="${index}"><option value="">${escapeHTML(t("import_choose_game"))}</option>${options}</select></label></li>`;
+  }).join("");
+  preview.innerHTML = (rows ? `<ul class="variant-files">${rows}</ul>` : "") + variantNotices(upload, variants);
+  const fields = $$("select[data-variant]", preview);
+  for (const field of fields) field.onchange = () => {
+    games.set(upload.sources[field.dataset.variant], field.value);
+    if (fields.every(input => input.value)) prepareImport(null, files, games);
+  };
+  fields[0]?.focus();
+}
+
+function variantList(result, upload) {
+  const {indices, entries} = result.variants;
+  const rows = result.items.map((item, index) => {
+    const meta = entries[index], file = upload.sources[indices[index]];
+    const name = `<bdi>${escapeHTML(item.name)}</bdi>`;
+    const status = escapeHTML(t(item.known ? "import_known" : "import_new"));
+    const heading = item.known ? `<button type="button" class="text-button" data-known-variant="${index}">${name} · ${status}</button>`
+      : `<strong>${name}</strong> · ${status}`;
+    const info = [gameLabel(item.game), t(item.kind === "map" ? "map_variant" : "game_type")];
+    if (item.kind === "map") info.push(mapName(meta) || (meta.map_id != null ? "#" + meta.map_id : t("unknown")));
+    return `<li>${heading}<div>${escapeHTML(info.join(" · "))}</div><small><bdi>${escapeHTML(file.name)}</bdi></small></li>`;
+  }).join("");
+  return `<ul class="variant-files">${rows}</ul>` + variantNotices(upload, result.variants);
+}
+
+function openKnownVariant(digest) {
+  const entry = state.entries.find(item => item.digest === digest);
+  if (!entry) return formFailed($("#import-form"), t("error_entry_missing"));
+  const detail = $("#detail-dialog");
+  if (detail.open) detail.close();
+  if (!packView && view !== "library") changeView("library");
+  openDetail("entry:" + entry.id);
+}
+
+async function prepareImport(galleryItem, files = [...$("#import-file").files], games = new Map()) {
   clearImport();
-  const file = $("#import-file").files[0], form = $("#import-form");
+  const form = $("#import-form"), direct = !galleryItem && files.some(file => variantFile(file.name));
+  let file = files[0], upload;
   if (!file && !galleryItem) return;
-  if (file && file.size > 64 * 1073741824) return formError(form, t("error_share_size"));
+  const zip = files.some(file => /\.zip$/i.test(file.name));
+  if (!galleryItem && (zip ? files.length !== 1 : !direct)) {
+    $("#import-file").value = "";
+    return formFailed(form, t("error_import_mixed"));
+  }
+  if ((!direct && file && file.size > 64 * 1073741824) || (direct && files.length >= 20000)) return formError(form, t("error_share_size"));
   const request = importRequest, preview = $("#import-preview");
   importSession = crypto.randomUUID();
   importUpload = new AbortController();
@@ -545,10 +641,22 @@ async function prepareImport(galleryItem) {
       if (galleryItem) {
         return api("gallery/preview", {archive, session, gallery_session:galleryItem.session, id:galleryItem.id, sha256:galleryItem.sha256}, false, signal);
       }
-      const {ticket} = await api("import/check", {archive, session, size:file.size}, false, signal);
+      if (direct) {
+        upload = await variantUpload(files, games, signal);
+        if (!upload.sources.length) return {variants:{choices:[], skipped:[]}};
+        file = new Blob(upload.sources);
+      }
+      const {ticket} = await api("import/check", {archive, session, size:file.size, variants:upload?.variants}, false, signal);
       signal.throwIfAborted();
       return api(`import/preview?archive=${encodeURIComponent(archive)}&session=${session}&ticket=${ticket}`, file, false, signal);
     });
+    if (direct && !result.id) {
+      if (request === importRequest) {
+        importUpload = null;
+        chooseVariantGames(preview, files, games, upload, result.variants);
+      }
+      return;
+    }
     // Even a superseded preview or one with no repairs can change the
     // verification status of another download of the same variant.
     await reloadPackState();
@@ -575,6 +683,8 @@ async function prepareImport(galleryItem) {
     const backups = (result.repair_backups || []).map(path => `<li>${escapeHTML(path)}</li>`).join("");
     const mcc = result.mcc_films.map(name => `<li>${escapeHTML(name)}</li>`).join("");
     const repaired = repairs.map(name => `<li>${escapeHTML(name)}</li>`).join("");
+    // The label from the gallery has a line of its own.
+    const named = [...new Set(names)].filter(name => name.toLowerCase() !== result.gallery_label?.name.toLowerCase());
     const labels = existing_labels.filter(row => row.name !== result.gallery_label?.name)
       .map(({name, count}) => `<li>${escapeHTML(name)} (+${count})</li>`).join("");
     const list = existing => items.filter(item => item.known === existing).map(item =>
@@ -595,7 +705,7 @@ async function prepareImport(galleryItem) {
       return;
     }
     preview.innerHTML = headline + packSummary(result) + importSummary(result) + `
-      <p>${escapeHTML(sizes)}</p>
+      ${direct ? "" : `<p>${escapeHTML(sizes)}</p>`}
       ${result.gallery_label ? `<div class="import-notice"><strong>${escapeHTML(t("import_keep_label"))}</strong> · ${escapeHTML(result.gallery_label.name)}${result.gallery_label.as_list ? " · " + escapeHTML(t("label_as_list")) : ""}</div>` : ""}
       ${result.pack?.history_added ? `<p class="import-notice">${escapeHTML(t("pack_history_added"))} (${result.pack.history_added})</p>` : ""}
       ${mcc ? `<div class="import-notice"><strong>${escapeHTML(t("import_mcc_films"))}</strong><ul>${mcc}</ul></div>` : ""}
@@ -604,11 +714,15 @@ async function prepareImport(galleryItem) {
       ${kept ? `<div class="import-notice"><strong>${escapeHTML(t("import_retained"))}</strong><ul>${kept}</ul></div>` : ""}
       ${unchecked ? `<div class="import-notice"><strong>${escapeHTML(t("unreadable_files"))}</strong><ul>${unchecked}</ul></div>` : ""}
       ${rows ? `<div class="import-notice"><strong>${escapeHTML(t("import_conflicts"))}</strong><ul>${rows}</ul></div>` : ""}
-      ${result.new && !single ? `<strong>${escapeHTML(t("import_new"))}</strong><ul>${list(false)}</ul>` : ""}
-      ${known && !single ? `<details><summary>${escapeHTML(t("import_known"))} (${known})</summary><ul>${list(true)}</ul></details>` : ""}
+      ${direct ? variantList(result, upload) : ""}
+      ${result.new && !single && !direct ? `<strong>${escapeHTML(t("import_new"))}</strong><ul>${list(false)}</ul>` : ""}
+      ${known && !single && !direct ? `<details><summary>${escapeHTML(t("import_known"))} (${known})</summary><ul>${list(true)}</ul></details>` : ""}
       ${labels ? `<div class="import-notice"><strong>${escapeHTML(t("import_existing_labels"))}</strong><ul>${labels}</ul></div>` : ""}
-      ${names.length && (!single || result.folders || result.labels || result.versions) ? `<p>${escapeHTML(t("export_names"))} · ${escapeHTML([...new Set(names)].join(" · "))}</p>` : ""}
+      ${named.length && (!single || result.folders || result.labels || result.versions) ? `<p>${escapeHTML(t("export_names"))} · ${escapeHTML(named.join(" · "))}</p>` : ""}
       ${result.changes ? `<p>${escapeHTML(t("import_library"))}</p>` : ""}`;
+    for (const button of $$("[data-known-variant]", preview)) {
+      button.onclick = () => openKnownVariant(result.variants.entries[button.dataset.knownVariant].digest);
+    }
     setupPackConfirmation(result);
   } catch (error) {
     if (error.code !== "import_invalid") await reloadPackState();
@@ -735,10 +849,40 @@ function openSharing(name, selected, galleryItem = null) {
   showShareTab(name);
   openWindow($("#share-dialog"));
   $("#export-scroll").scrollTop = 0;
-  $("#import-panel").scrollTop = 0;
+  $("#import-form").scrollTop = 0;
   (gallery ? $("#import-cancel") : $("#" + name + "-button")).focus();
 }
+function dropImport(event) {
+  if (!hasFiles(event)) return;
+  const files = [...event.dataTransfer.files], dialog = $("#share-dialog");
+  const inPicker = frontWindow() === dialog && !$("#import-panel").hidden && !dialog.classList.contains("gallery-download");
+  if (!inPicker && !files.some(file => variantFile(file.name) || /\.zip$/i.test(file.name))) return;
+  event.preventDefault();
+  event.stopPropagation();  // A variant dropped on an entry is not a screenshot.
+  $("#detail-dialog").classList.remove("dragover");
+  if (dialog.getAttribute("aria-busy") === "true" || document.body.classList.contains("busy")) return;
+  if (dialog.open && frontWindow() !== dialog) {
+    // The user may be inspecting an existing entry over the previous preview.
+    dialog.close();
+    openWindow(dialog);
+  }
+  if (!dialog.open || dialog.classList.contains("gallery-download")) openSharing("import");
+  else {
+    showShareTab("import");
+    $("#import-form").reset();
+    $("#import-file").closest("label").hidden = false;
+    $("#import-cancel").dataset.i18n = "cancel";
+    $("#import-cancel").textContent = t("cancel");
+    $("#import-cancel").hidden = false;
+    $("#import-close").hidden = true;
+    $("#import-form").scrollTop = 0;
+  }
+  $("#import-file").files = event.dataTransfer.files;
+  prepareImport(null, files);
+}
+
 function bindSharing() {
+  window.addEventListener("drop", dropImport, true);
   $("#export-form").addEventListener("input", event => {
     if ($("#export-pack").checked && event.target.id !== "export-search") packTouched = true;
   });

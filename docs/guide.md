@@ -88,7 +88,7 @@ Films are read from `Temporary/UserContent/<game>/Movie/*.mov`; they are often 3
 After an interrupted installation, a refresh checks MCC and Reclaimer destination folders for `*.whfm-part` files older than ten minutes when this library has no copy in progress. WHFM keeps files that start with an older filename prefix and reports their paths. Automatic removal requires a name made up of 32 lowercase hexadecimal characters, an optional extension such as `.mvar` and the suffix `.whfm-part`. WHFM also checks the contents before removal.
 
 - The temporary copy must match a verified game file in the library or the beginning of a larger one. Even if the bytes match, WHFM keeps a shorter copy when it recognizes a complete film, map, game type or Reclaimer file.
-- For a picture, WHFM checks the entire temporary file against the library picture and its previously recorded checksum. If the checksum is missing or the bytes differ, the temporary file stays in place.
+- For a picture, WHFM checks the entire temporary file against the library picture and its previously recorded checksum. If the checksum is missing or the bytes differ, the temporary file stays in place. WHFM keeps and reports leftover folder pictures because it stores no checksum for them.
 
 WHFM reports files it cannot verify. Previews never clean up files. If two libraries share a destination folder, finish all transfers before refreshing either library.
 
@@ -190,6 +190,21 @@ The profile selection shows `profile ID — gamertag` when the name can be found
 
 Both are undocumented caches and may change or be missing; the ID alone then remains fully usable. There is no online lookup. Results are cached until one of the source files changes.
 
+## Import map and game type files
+
+You can import a map you saved in an editor or a game type a friend sent you. There’s no need to find your MCC profile folder first.
+
+1. Open **Import / Export → Import** and select one or more map variants (`.mvar`) or game types (`.bin`). Dropping files on the WHFM window opens the import preview directly. Import a WHFM ZIP separately and leave it zipped.
+2. WHFM identifies the game from the file contents. When a game type matches both Halo 3 and Halo 3: ODST, WHFM selects Halo 3 automatically. If the preview asks you to **Choose a game**, select the one the file came from. Review the game, type, name and, for maps, the base map.
+3. Select an entry marked **Already in library** to open your copy. **Already selected** means the same variant appears more than once in this selection. WHFM lists files it cannot read under **Could not import**. You can still import the valid files.
+4. Choose **Import** to copy the entries marked **New** to your library, or **Cancel** to leave the library unchanged. The source files stay where they are. To play a variant, open it in **Library**, choose an MCC profile and select **Install to**.
+
+A file called `12345.mvar` can appear under the title the author saved in the map. Use the filename beneath the title to identify the file you picked. WHFM checks the contents to recognize variants, so two maps can share a title. Each map or game type can be up to 16 MiB.
+
+A map downloaded through MCC may have a download record attached. WHFM keeps that record when it imports a new variant directly from the file. When you [export a data ZIP](#sharing-format), WHFM can omit the record from the shared copy after verifying that it still represents the same variant. This explains why the exported copy can be smaller than the file you imported.
+
+To import a film, use a WHFM data ZIP. For a file already listed under **MCC files**, use **Archive variant**.
+
 ## Sharing format
 
 WHFM leaves disputed images out of exports, including folder covers. The preview names the skipped pictures. If WHFM cannot determine which files are safe to share, the preview omits all pictures. Check the list before accepting a download without them. If a picture becomes disputed after the preview, create a fresh preview and check it again.
@@ -207,7 +222,7 @@ With **Include pictures** selected, use **Picture size** for both data ZIPs and 
 
 Click **Next (preview)**, check the selection and click **Download data package**. The download is a single **WHFM-Daten.zip** with your selected data. The recipient gets WHFM separately and opens the ZIP directly in **Import / Export → Import**. Earlier data ZIPs still work. If you change the selection or options, or the download expires, use **Next (preview)** again.
 
-**Sharing with an earlier version** · Select **Small** and check the minimum version in the preview. WHFM 0.33.0 reads all six formats. WHFM 0.32.0 can report that you need a newer version or that the ZIP exceeds a size limit. If the sender used format 6, update WHFM or ask them to export again with **Small**.
+**Sharing with an earlier version** · Select **Small** and check the export preview. It shows a minimum version for formats 2–6. Format 1 works with all public releases, so it has no version notice. WHFM 0.33.0 reads all six formats. WHFM 0.32.0 can report that you need a newer version or that the ZIP exceeds a size limit. If the sender used format 6, update WHFM or ask them to export again with **Small**.
 
 | ZIP format | What it adds | Minimum WHFM version |
 | --- | --- | --- |
@@ -220,19 +235,21 @@ Click **Next (preview)**, check the selection and click **Download data package*
 
 WHFM uses format 6 only when the export includes a large picture or a label assigned to a game type. **Small** keeps the ZIP in formats 1–5 and leaves game type assignments out. If the selection has no pictures or you clear **Include pictures**, the size selector disappears and **Labels** still includes game type assignments. To share without pictures with someone on an earlier version, clear **Labels** if those assignments would require format 6.
 
-Check the export preview before sharing. It names entries for which WHFM could include only the small picture. The ZIP size shown before the preview is an estimate based on the selected game files and screenshots. The final size can differ, for example when the ZIP includes folder pictures.
+With **Full size** selected, check **Only the small picture is included** in the export preview. WHFM lists entries where an earlier import supplied only a preview with a 480-pixel long edge or where the large copy is missing, damaged or unreadable. Your own screenshots that were small to begin with do not trigger this notice.
+
+The estimated ZIP size includes the selected game files, screenshots and folder pictures. The download button shows the final size after WHFM prepares the ZIP.
 
 The ZIP includes a JSON manifest with file sizes and SHA-256 checksums. Format 1 limits both the ZIP and its contents to 512 MiB. Packages allow up to 20,000 files including the manifest, 16 MiB per map or game type, 2 MiB per small picture and 8 MiB for the manifest. Format 6 allows up to 8 MiB per large WebP picture and 2560 pixels on its longer side. In the manifest, `large` maps each small picture’s path to its larger copy when available. `pack` is present only for named packs.
 
 **Upgrading small pictures** · Open **Import / Export → Import** and select the new ZIP. Check the preview and confirm. WHFM uses the small picture to recognize a matching screenshot from an earlier import. WHFM keeps the small copy for cards and adds the larger view to the same screenshot. It can also restore a missing or damaged large copy from the ZIP. WHFM keeps the damaged file separately and leaves your own intact screenshots alone.
 
-A folder uses a single picture. For a data ZIP, WHFM can replace a folder picture with the larger one if the current picture matches the small one in the ZIP byte for byte. A named pack keeps the picture of an existing folder. A different folder picture stays in place. The import preview counts upgrades separately from new pictures.
+A folder uses a single picture. To restore a missing folder picture, import a data ZIP that includes the folder, a matching entry and the picture. WHFM can also upgrade the folder picture if the current file matches the small one in the ZIP byte for byte. The larger image must have the same proportions. A different local picture stays in place. The import preview counts upgrades separately from new pictures.
 
 Expand an entry in the export preview to see its folder’s game restrictions, which labels are used as lists, its position in a manual order and its origin’s version name. The summaries for ratings and pictures update after WHFM checks the files. For a partial export, a manual order includes only the selected versions. A single version carries no order. An omitted origin leaves no link. On import, existing groups keep their local order, existing folders keep their allowed games and existing labels keep their list setting. New folders, labels and groups take their settings from the package. Formats 1 and 2 use all games, labels as lists and automatic version order. The preview lists conflicts and identifies missing or damaged originals that can be restored.
 
 WHFM removes a download trailer from an exported copy only after verifying that the result represents the same variant. The original stays in your library. MCC-compatible `.mvar` maps and `.bin` game types can be shared even if they came from Project Reclaimer. Playlists, Reclaimer JSON and films known only from Reclaimer are excluded. After importing, your open export selection retains only the previously selected entries that remain available. Your export options stay as chosen.
 
-WHFM keeps one temporary copy of the ZIP while you review it. The download button shows the actual ZIP size once WHFM has prepared the file. The browser manages space for the saved download. Before uploading, WHFM checks the selected library and available temporary space. The preview shows the total unpacked size and the new files' size. Allow 64 MiB free in addition to the required space on each drive. Each package can contain up to 100,000 folder, label and version assignments combined. Close the preview to cancel a check in progress.
+WHFM keeps one temporary copy of the ZIP while you review it. The browser manages space for the saved download. Before uploading, WHFM checks the selected library and available temporary space. The preview shows the total unpacked size and the new files' size. Allow 64 MiB free in addition to the required space on each drive. Each package can contain up to 100,000 folder, label and version assignments combined. Close the preview to cancel a check in progress.
 
 The import preview refreshes the status of checked originals even if no repairs are offered. It lists films that can also go to MCC after import. It names missing or damaged originals that the package can repair, even if another copy of the same variant is intact. WHFM replaces a damaged file only if the package copy matches the checksum recorded when you archived that file. Other local changes and notes stay in place. If another readable game file occupies that location, move it to a safe place outside the library before retrying. WHFM keeps a backup of an unrecognized, changed original under `replaced-originals` in the library before repair. The preview lists the backup paths. A deeply nested Windows library can make a destination path too long. If the path in a file access error is unusually long, back up the library and choose a shorter library path. If the expected `.mov` file already contains the exact film, WHFM can use it directly and names any damaged `.film` file it leaves in place.
 
@@ -248,9 +265,11 @@ MCC films may identify the recording PC and Windows user as well as players. The
 
 **Save as a pack** creates a ZIP with the complete selection, the pack name, random pack and member IDs, a version number and the fingerprints of earlier versions. Packs with named history use fingerprints to verify earlier names and member assignments. Earlier names cannot be recovered from those fingerprints alone. Older format 4 histories can only be checked against the names of editions available locally. Confirm adding missing history details even if the ZIP has the same version number.
 
-Changing only the pictures, labels, ratings or folder settings keeps the same pack version. For example, switching from **Small** to **Full size** won’t trigger a pack update notice. Recipients can still import the new ZIP manually.
+Changing only the pictures, labels, ratings or folder settings keeps the same pack version. For example, switching from **Small** to **Full size** won’t trigger a pack update notice. Importing the same edition again can add larger screenshots. It does not add missing labels to existing entries, including game type labels omitted from the first import. To add a missing label, import the individual map or game type from a data ZIP that includes the label, or assign it in **Library**.
 
-If you import one map first and the full pack later, new maps can join the same folder and label. WHFM also accepts an empty folder or a label that no map uses yet. It respects the folder’s allowed games and keeps existing entries where you put them.
+If you import one map first and the full pack later, new maps can join the same folder and label. If **Use as a list** is off for the same label in both the pack and your library, new maps can share that label across packs. For example, maps from two different packs can both carry **Modded**. Maps already in your library keep their existing labels.
+
+A list can accept new maps if it has no maps yet or already includes a matching map from the pack. When a pack adds maps to an empty folder, it can supply the missing color and picture. A folder that already contains maps keeps its color and existing picture. WHFM respects the folder’s allowed games and keeps existing entries where you put them.
 
 Use **Packs → Edit and export** to create a new version. **Choose updated variants** lets you assign a replacement of the same kind and game. Entries you leave out of the new version stay in earlier versions. Imports keep the earlier files. When the history matches, check the source of a ZIP yourself and confirm adding the new version. In a conflict you can choose to create an independent local copy. **Remove from list** discards the project and its version history. Files in the library stay available. To recover files from an earlier matching ZIP, review the missing entries and confirm their restoration. This keeps the current pack version and local notes. WHFM can add missing pictures to known entries. A picture you previously removed can return when you import a ZIP that includes it. If the ZIP download fails, reopen the saved pack and export the latest edition with the same selection. Earlier editions are listed for reference. The first time you switch between a pack and a data ZIP, both start with the same selection. Subsequent changes stay with the selected mode, even for an unsaved pack or entries hidden by a filter. If you lose a download link, request a fresh preview. An unused link released by the app frees a download slot. Otherwise the link expires after one minute. Restore missing originals before exporting that version again. The new ZIP uses the options you have selected for this download.
 
@@ -300,7 +319,7 @@ The publisher checks ownership, the destination ID and the WebP digest before pu
 }
 ```
 
-When you include **Labels**, format 6 can carry assignments for maps and game types. Formats 1–5 carry map assignments only. For game types in the online gallery, an optional `gallery-labels.json` associates a catalog ID and ZIP SHA-256 with a label. The preview shows the association before confirmation. Existing labels retain their local list setting. Installing a list still affects maps only. For a known item with no changes, the download dialog indicates that it is already in your library.
+When you include **Labels**, format 6 can carry assignments for maps and game types. Formats 1–5 carry map assignments only. For game types in the online gallery, an optional `gallery-labels.json` associates a catalog ID and ZIP SHA-256 with a label. The gallery adds this label alongside those in the ZIP. A matching name counts only once, regardless of capitalization. Review the assignments before confirming. Existing labels retain their local list setting. Installing a list still affects maps only. For a known item with no changes, the download dialog indicates that it is already in your library.
 
 Individual downloads use an ordinary WHFM data ZIP with exactly one entry. Each release asset must be under 2 GiB. See [GitHub release limits](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases).
 

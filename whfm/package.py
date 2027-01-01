@@ -173,6 +173,12 @@ def picture(data, edge=sharing.SMALL_EDGE):
         return image.size
 
 
+def enlarges(large, small):
+    """Whether these can be two sizes of one picture. Each side was rounded to whole pixels, twice at most."""
+    scale = max(large) / max(small)
+    return scale > 1 and all(abs(long - short * scale) <= 2 * scale for long, short in zip(large, small))
+
+
 def references(manifest, entries, take_picture):
     def optional(row, key):
         return [key] if manifest["format"] >= 3 and key in row else []
@@ -234,7 +240,84 @@ def references(manifest, entries, take_picture):
             checked.update(chain)
 
 
-def unpack(data, progress, check=lambda: None, *, single_variant=False):
+def variant_selection(rows, length):
+    """Only sizes, kinds and optional game choices cross the wire. File names stay in the window."""
+    require(isinstance(rows, list) and rows)
+    if len(rows) >= sharing.MAX_FILES:
+        raise LibraryError("share_size")
+    total = 0
+    for row in rows:
+        fields(row, "size", "kind", "game")
+        require(row["kind"] in ("map", "gametype") and type(row["size"]) is int and row["size"] > 0)
+        require(row["game"] is None or isinstance(row["game"], str) and row["game"] in sharing.GAMES)
+        if row["size"] > sharing.MAX_ORIGINAL:
+            raise LibraryError("share_size")
+        total += row["size"]
+    require(total == length)
+    return rows
+
+
+def variant_games(data, kind):
+    """Use the game readers, never a guess based on a directory or name."""
+    matches = {}
+    for game, kinds in sharing.GAMES.items():
+        if kind not in kinds:
+            continue
+        try:
+            meta = sharing.inspect_original(data, game, kind)
+            if not meta:
+                continue
+            if meta["unknown_trailer"]:
+                # MCC appends a download record. Keep it locally only when the plain variant
+                # has exactly the same identity, as required for the existing ZIP export.
+                plain = sharing.inspect_original(data[:meta["container_size"]], game, kind) if sharing.is_download(data) else None
+                if not plain or plain["digest"] != meta["digest"]:
+                    continue
+            matches[game] = meta
+        except (ValueError, IndexError, OverflowError, OSError, struct.error):
+            continue
+    if "Halo3" in matches:
+        matches.pop("Halo3ODST", None)  # ODST also reads Halo 3's standard game types.
+    return matches
+
+
+def pack_variants(target, selection, read, check):
+    """Make a private data ZIP from the accepted original bytes. Indices refer to the current upload."""
+    entries, files, seen, downloads = [], {}, set(), {}
+    result = {"indices": [], "skipped": [], "choices": []}
+    with ZipFile(target, "w") as archive:
+        for index, row in enumerate(selection):
+            check()
+            kind = row["kind"]
+            data = read(row["size"])
+            require(len(data) == row["size"])
+            matches = variant_games(data, kind)
+            if not matches:
+                result["skipped"].append({"index": index, "reason": "export_unknown"})
+                continue
+            if len(matches) > 1 and row["game"] not in matches:
+                result["choices"].append({"index": index, "games": list(matches)})
+                continue
+            game = next(iter(matches)) if len(matches) == 1 else row["game"]
+            meta = matches[game]
+            if meta["digest"] in seen:
+                result["skipped"].append({"index": index, "reason": "import_duplicate"})
+                continue
+            seen.add(meta["digest"])
+            number = len(entries) + 1
+            name = f"files/{number}{sharing.SUFFIX[kind]}"
+            archive.writestr(name, data)
+            files[name] = {"size": len(data), "sha256": meta["raw_digest"]}
+            if meta["unknown_trailer"]:
+                downloads[name] = meta["raw_digest"]
+            entries.append({"id": number, "game": game, "kind": kind, "file": name, "rating": None, "pictures": []})
+            result["indices"].append(index)
+        manifest = {"format": 2, "entries": entries, "folders": [], "labels": [], "groups": [], "files": files}
+        archive.writestr("manifest.json", json.dumps(manifest, separators=(",", ":")))
+    return result, downloads
+
+
+def unpack(data, progress, check=lambda: None, *, single_variant=False, downloads=None):
     archive = None
     try:
         stream = BytesIO(data) if isinstance(data, bytes) else data
@@ -282,7 +365,10 @@ def unpack(data, progress, check=lambda: None, *, single_variant=False):
                 meta.update(digest=film_digest(member.digest, item["game"]), raw_digest=member.digest)
             else:
                 meta = sharing.inspect_original(files[name].read(), item["game"], kind)
-            require(meta and not meta["unknown_trailer"] and meta["digest"] not in contents)
+            require(meta and meta["digest"] not in contents)
+            # Only exact files just recognized by pack_variants can carry a download record.
+            if meta["unknown_trailer"]:
+                require(downloads and downloads.get(name) == meta["raw_digest"])
             contents.add(meta["digest"])
             used.add(name)
             require(isinstance(item["pictures"], list))
@@ -300,6 +386,8 @@ def unpack(data, progress, check=lambda: None, *, single_variant=False):
             pictures[name] = size
             used.add(name)
             advance(1)
+        if large:  # only a larger picture of the same shape is a large view
+            manifest["large"] = {small: name for small, name in large.items() if enlarges(pictures[name], pictures[small])}
         require(entries and used == files.keys())
         result = manifest, files, pictures, archive
         archive = None  # The preview now owns it.
