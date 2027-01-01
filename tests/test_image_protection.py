@@ -169,7 +169,7 @@ class CommittedImageTest(unittest.TestCase):
     def test_scan_reports_an_exchanged_cover_with_only_catalog_evidence(self):
         plan = self.plan("Castle")
         lib = self.recipient
-        image, = (lib.archive / name for name in plan.writes if name.startswith("images/"))
+        images = [lib.archive / name for name in plan.writes if name.startswith("images/")]
         cover, = (lib.archive / name for name in plan.writes if name.startswith("folder-images/"))
         # Stop between journal retirement and the last catalog check, without reopening.
         with mock.patch.object(importing.Staging, "check_cleanup", side_effect=importing.LibraryError("operation_failed")):
@@ -178,14 +178,14 @@ class CommittedImageTest(unittest.TestCase):
         self.assertFalse(list(lib.archive.glob(".whfm-import-*")))
         with lib.db() as db:
             pending = dict(db.execute("SELECT key, value FROM library_info WHERE key GLOB 'zip-image:*'"))
-        self.assertEqual(len(pending), 2)
-        self.assertFalse(any(w.get("path") in (str(image), str(cover)) for w in lib.scan()["warnings"]))
+        self.assertEqual((len(images), len(pending)), (2, 3))
+        self.assertFalse(any(w.get("path") in map(str, (*images, cover)) for w in lib.scan()["warnings"]))
         foreign = fixtures.picture((130, 77), "WEBP")
         cover.write_bytes(foreign)
         for _ in range(2):
             state = lib.scan()
             self.assertEqual(state["warnings"].count({"code": "repair_unreadable", "path": str(cover)}), 1)
-            self.assertFalse(any(w.get("path") == str(image) for w in state["warnings"]))
+            self.assertFalse(any(w.get("path") in map(str, images) for w in state["warnings"]))
         with lib.db() as db:
             self.assertEqual(dict(db.execute("SELECT key, value FROM library_info WHERE key GLOB 'zip-image:*'")), pending)
         folder, = (row["id"] for row in state["folders"] if row.get("cover_id"))
@@ -221,7 +221,7 @@ class CommittedImageTest(unittest.TestCase):
     def test_failed_warning_write_protects_the_picture_before_the_next_opening(self):
         plan = self.plan("Castle")
         lib = self.recipient
-        image, = (lib.archive / name for name in plan.writes if name.startswith("images/"))
+        image = next(lib.archive / name for name in plan.writes if name.startswith("images/"))
         with lib.db() as db:
             db.execute("CREATE TRIGGER blocked BEFORE INSERT ON unverified_images BEGIN SELECT RAISE(FAIL, 'busy'); END")
         verify = importing.Staging.verify_archive
@@ -247,7 +247,8 @@ class CommittedImageTest(unittest.TestCase):
     def interrupted_images(self, *, truncate=False, close=True):
         plan = self.plan("Castle")
         lib = self.recipient
-        image, = (lib.archive / name for name in plan.writes if name.startswith("images/"))
+        images = [lib.archive / name for name in plan.writes if name.startswith("images/")]
+        self.assertEqual(len(images), 2)
         cover, = (lib.archive / name for name in plan.writes if name.startswith("folder-images/"))
         with mock.patch.object(importing.Staging, "finish"):
             plan.apply()  # The catalog committed, but the process never finished the import.
@@ -257,25 +258,26 @@ class CommittedImageTest(unittest.TestCase):
         if truncate:
             journal.write_bytes(journal.read_bytes()[:-12])
         foreign = fixtures.picture((112, 90), "WEBP")
-        other = self.root / "replacement"
-        other.write_bytes(foreign)
-        other.replace(image)
+        for image in images:
+            other = self.root / "replacement"
+            other.write_bytes(foreign)
+            other.replace(image)
         cover.write_bytes(foreign)
-        return image, cover, foreign
+        return images, cover, foreign
 
-    def assert_protected_after_restarts(self, image, cover, foreign):
+    def assert_protected_after_restarts(self, images, cover, foreign):
         for _ in range(2):
             state = self.restart()
-            for path in (image, cover):
+            for path in (*images, cover):
                 self.assertEqual(state["warnings"].count({"code": "repair_unreadable", "path": str(path)}), 1)
         lib = self.recipient
         folder, = (row["id"] for row in state["folders"] if row.get("cover_id"))
         lib.delete_folder(folder)
         result = lib.delete_entries([state["entries"][0]["id"]])
-        self.assertIn(str(image), result["kept"])
+        self.assertLessEqual(set(map(str, images)), set(result["kept"]))
         fixtures.rebuild(lib)
         state = self.restart()
-        for path in (image, cover):
+        for path in (*images, cover):
             self.assertEqual(path.read_bytes(), foreign)
             self.assertIn({"code": "repair_unreadable", "path": str(path)}, state["warnings"])
 
@@ -286,19 +288,19 @@ class CommittedImageTest(unittest.TestCase):
         self.assert_protected_after_restarts(*self.interrupted_images(truncate=True))
 
     def test_direct_deletion_checks_the_torn_journal_before_the_next_restart(self):
-        image, cover, foreign = self.interrupted_images(truncate=True, close=False)
+        images, cover, foreign = self.interrupted_images(truncate=True, close=False)
         lib = self.recipient
         state = lib.state()
         entry, = state["entries"]
         folder, = (row["id"] for row in state["folders"] if row.get("cover_id"))
         lib.remove_screenshot(entry["id"], entry["screenshots"][0]["id"])
         lib.edit_folder(folder, "Forts", cover=None)
-        for path in (image, cover):
+        for path in (*images, cover):
             self.assertEqual(path.read_bytes(), foreign)
 
     def test_locked_journal_prevents_image_removal_until_its_paths_can_be_rechecked(self):
         root = self.recipient.archive
-        image, cover, foreign = self.interrupted_images()
+        images, cover, foreign = self.interrupted_images()
         journal, = root.glob(".whfm-import-*/destinations.jsonl")
         original = Path.open
 
@@ -322,29 +324,29 @@ class CommittedImageTest(unittest.TestCase):
             before = db.total_changes
             protected = lib.protected_image_paths(db)
             self.assertEqual(db.total_changes, before)
-            self.assertTrue({image, cover} <= protected)
-        for path in (image, cover):
+            self.assertTrue({*images, cover} <= protected)
+        for path in (*images, cover):
             self.assertIn({"code": "repair_unreadable", "path": str(path)}, state["warnings"])
         result = lib.delete_entries([state["entries"][0]["id"]])
-        self.assertIn(str(image), result["kept"])
+        self.assertLessEqual(set(map(str, images)), set(result["kept"]))
         fixtures.rebuild(lib)
-        for path in (image, cover):
+        for path in (*images, cover):
             self.assertEqual(path.read_bytes(), foreign)
 
     @unittest.skipIf(os.name == "nt", "Windows keeps the published files open during cleanup")
     def test_warning_write_failure_as_the_journal_is_removed_keeps_both_paths(self):
         plan = self.plan("Castle")
         lib = self.recipient
-        image, = (lib.archive / name for name in plan.writes if name.startswith("images/"))
+        images = [lib.archive / name for name in plan.writes if name.startswith("images/")]
         cover, = (lib.archive / name for name in plan.writes if name.startswith("folder-images/"))
         foreign = fixtures.picture((122, 92), "WEBP")
         unlink = Path.unlink
         changed = []
 
         def late(path, *args, **kwargs):
-            if path.name == "destinations.jsonl" and not changed and image.exists() and cover.exists():
-                image.write_bytes(foreign)
-                cover.write_bytes(foreign)
+            if path.name == "destinations.jsonl" and not changed and all(image.exists() for image in (*images, cover)):
+                for image in (*images, cover):
+                    image.write_bytes(foreign)
                 changed.append(path)
             return unlink(path, *args, **kwargs)
 
@@ -353,5 +355,5 @@ class CommittedImageTest(unittest.TestCase):
         with mock.patch.object(Path, "unlink", late), self.assertRaises(importing.LibraryError) as caught:
             plan.apply()
         self.assertTrue(changed)
-        self.assertTrue(set(map(str, (image, cover))).issubset(caught.exception.values["unchecked"]))
-        self.assert_protected_after_restarts(image, cover, foreign)
+        self.assertTrue(set(map(str, (*images, cover))).issubset(caught.exception.values["unchecked"]))
+        self.assert_protected_after_restarts(images, cover, foreign)

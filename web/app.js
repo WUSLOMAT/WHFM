@@ -618,7 +618,7 @@ async function api(path, body, refreshing = false, signal) {
     const error = new Error(errorText(result.error, result.values));
     Object.assign(error, {code: result.error, values: result.values});
     // What the page showed is no longer so: it shows what is there now, and the next click counts for that.
-    if (["source_missing", "source_changed", "file_changed", "delete_changed", "edit_changed", "install_changed", "batch_location_changed", "not_list", "pack_changed"].includes(error.code) && path !== "state") {
+    if (["source_missing", "source_changed", "file_changed", "delete_changed", "edit_changed", "label_missing", "install_changed", "batch_location_changed", "not_list", "pack_changed"].includes(error.code) && path !== "state") {
       const shown = state.entries;
       // The service already refreshed the sources before rejecting a stale entry deletion.
       take(["file_changed", "source_changed", "source_missing"].includes(error.code) ? await api("scan", {}) : await api("state"));
@@ -977,7 +977,7 @@ function render() {
   // Library folders: in a type view folder tiles come first, an open folder shows only its entries.
   const folderView = view === "library" && kind !== "all";
   // A chosen label shows its map variants from every folder; an open folder comes back with "All labels".
-  const labelFilter = renderLabelFilter(), labeled = labelFilter !== "all";
+  const labelFilter = renderLabelFilter(activeGame), labeled = labelFilter !== "all";
   // A past member stays accessible after the folder's allowed games change.
   const occupied = new Set(state.entries.filter(entry => inGame({metadata: entry.metadata})).map(entry => entry.folder_id));
   // A game of which the library holds nothing of this type shows no folders: they would look as if something of it were in them.
@@ -1355,11 +1355,16 @@ function forgetRatingFilters() {
 }
 // A label filters the library. Only lists offer the actions for MCC. The tick shows what was clicked until that is saved.
 const pendingLists = new Map();
-function renderLabelFilter() {
-  const select = $("#label-filter"), options = JSON.stringify([lang, kind, state.labels]), wanted = restoring["label-filter"] ?? select.value;
-  const count = label => kind === "map" ? label.map_count : kind === "gametype" ? label.count - label.map_count : label.count;
+function renderLabelFilter(activeGame) {
+  const counts = new Map();
+  for (const entry of state.entries) {
+    if ((activeGame !== "all" && entry.metadata.game !== activeGame) || (kind !== "all" && entry.metadata.kind !== kind)) continue;
+    for (const id of entry.label_ids || []) counts.set(id, (counts.get(id) || 0) + 1);
+  }
+  const select = $("#label-filter"), wanted = restoring["label-filter"] ?? select.value;
+  const options = JSON.stringify([lang, kind, activeGame, state.labels, [...counts]]);
   if (select.dataset.options !== options) {
-    select.innerHTML = `<option value="all">${escapeHTML(t("all_labels"))}</option>` + state.labels.map(label => `<option value="${label.id}">${escapeHTML(`${label.name} (${count(label)})`)}</option>`).join("");
+    select.innerHTML = `<option value="all">${escapeHTML(t("all_labels"))}</option>` + state.labels.map(label => `<option value="${label.id}">${escapeHTML(`${label.name} (${counts.get(label.id) || 0})`)}</option>`).join("");
     select.dataset.options = options;
   }
   select.hidden = view !== "library" || !["all", "map", "gametype"].includes(kind) || !shown(2) || !state.labels.length;
@@ -2808,6 +2813,12 @@ function labelChoices(preserve = false) {
   list.scrollTop = preserve ? scroll : 0;
 }
 
+function refreshLabelChoices() {
+  const byID = new Map(state.entries.map(entry => [entry.id, entry]));
+  labeledEntries = labeledEntries.map(entry => byID.get(entry.id) || entry);
+  labelChoices(true);
+}
+
 function openLabelEditor(label) {
   const form = $("#label-edit-form");
   editingLabel = label;
@@ -2835,11 +2846,31 @@ async function editSharedLabel(remove) {
   }
   if (!dialog.open || editingLabel !== label || labelArchive !== state.archive) return;
   const result = await action(() => whileSaving(form, () => api(remove ? "label/delete" : "label/edit", request)),
-    remove ? "label_deleted" : "labels_saved", message => {
-      // Another window changed it: show it as it is now, so that the next click counts.
+    remove ? "label_deleted" : "labels_saved", (message, error) => {
+      if (!dialog.open || editingLabel !== label || labelArchive !== state.archive) return;
       const now = state.labels.find(other => other.id === label.id);
-      if (now && dialog.open && editingLabel === label && now.revision !== label.revision) openLabelEditor(now);
-      if ($("#label-dialog").open) labelChoices(true);
+      if ($("#label-dialog").open) refreshLabelChoices();
+      if (error.code === "label_missing" || !now) {
+        dialog.close();
+        if ($("#label-dialog").open) {
+          ($("#label-list input") || $("#label-form").elements.name).focus();
+          formFailed($("#label-form"), message);
+        } else {
+          ($("#label-filter").hidden ? $("#search") : $("#label-filter")).focus();
+          toast(message, true);
+        }
+        return;
+      }
+      if (now.revision !== label.revision) {
+        // Keep only the fields the user actually edited. Other fields follow the new revision.
+        const draft = form.elements.name.value;
+        openLabelEditor(now);
+        if (name !== label.name) form.elements.name.value = draft;
+        if (asList !== label.as_list) {
+          form.elements.as_list.closest("label").hidden = false;
+          form.elements.as_list.checked = asList;
+        }
+      }
       formFailed(form, message);
     });
   if (!result || !dialog.open || labelArchive !== state.archive || editingLabel !== label) return;
@@ -2848,9 +2879,7 @@ async function editSharedLabel(remove) {
     if (remove) $("#label-filter").focus();
     return;
   }
-  const byID = new Map(state.entries.map(entry => [entry.id, entry]));
-  labeledEntries = labeledEntries.map(entry => byID.get(entry.id) || entry);
-  labelChoices(true);
+  refreshLabelChoices();
   ($(`[data-edit-label="${CSS.escape(label.id)}"]`) || $("#label-list input") || $("#label-form").elements.name).focus();
 }
 
@@ -2904,7 +2933,7 @@ function openListDialog(switching, removing = false) {
   if (!label?.as_list || !profiles.length) return;
   listWindow = {label, switching, removing, plan: null, request: listWindow.request + 1, mcc_root: state.settings.mcc_root};
   nameList(label.name);
-  $("#list-go").textContent = t(removing ? "delete_from_mcc" : switching ? "list_switch_go" : "list_install_go");
+  $("#list-go").textContent = t(removing ? "list_remove" : switching ? "list_switch_go" : "list_install_go");
   $("#list-go").className = `button ${removing ? "danger" : "primary"}`;
   $("#list-profile-label").textContent = t(removing ? "list_remove_from" : "list_profile");
   fields.list_profile.innerHTML = profiles.map(profile => `<option value="${escapeHTML(profile)}">${escapeHTML(folderLabel(profile))}</option>`).join("");
@@ -2919,7 +2948,7 @@ function openListDialog(switching, removing = false) {
   previewList();
 }
 function nameList(name) {
-  $("#list-dialog-title").textContent = listWindow.removing ? `${t("delete_from_mcc")} · ${name}` : t(listWindow.switching ? "list_switch_title" : "list_install_title", {name});
+  $("#list-dialog-title").textContent = listWindow.removing ? `${t("list_remove")} · ${name}` : t(listWindow.switching ? "list_switch_title" : "list_install_title", {name});
 }
 function listRequest() {
   const fields = $("#list-form").elements;
@@ -2958,10 +2987,21 @@ function showListPlan(note = "") {
   if (plan.from_id && listWindow.switching) $("#list-form").elements.list_from.selectedOptions[0].textContent = plan.from_name;
   const several = plan.places.length > 1, inGame = (place, text) => several ? `${gameLabel(place.game)}: ${text}` : text, group = (key, entries) => entries.length ? `<h3>${escapeHTML(t(key))} <span class="muted">(${entries.length})</span></h3><p>${escapeHTML(
     entries.map(entry => several ? `${entry.name || t("unnamed")} (${gameLabel(entry.game)})` : entry.name || t("unnamed")).join(", "))}</p>` : "";
+  const files = plan.leaving.reduce((sum, item) => sum + item.copies, 0);
+  const outgoing = !files ? "" : `<h3>${escapeHTML(t("list_leaving"))} (${plan.leaving.length}) · ${escapeHTML(counted("file_count", files))}</h3>` +
+    plan.places.map(({game}) => {
+      const entries = plan.leaving.filter(item => item.game === game);
+      if (!entries.length) return "";
+      const names = entries.map(item => {
+        const details = [item.copies > 1 && counted("file_count", item.copies), item.shared && t("list_shared")].filter(Boolean);
+        return `<bdi>${escapeHTML(item.name || t("unnamed"))}</bdi>` + (details.length ? ` (${escapeHTML(details.join(", "))})` : "");
+      });
+      return `<p><strong>${escapeHTML(gameLabel(game))} (${entries.length})</strong><br>${names.join(", ")}</p>`;
+    }).join("");
   const reasons = [...plan.problems.map(listReason), ...plan.places.filter(place => place.missing).map(place => inGame(place, counted("list_missing_places", place.missing, {profile: folderLabel(plan.profile)})))];
   const others = plan.places.reduce((sum, place) => sum + place.others, 0), limited = plan.places.find(place => place.limit);
   $("#list-preview").innerHTML = note + (reasons.length ? `<div class="blocked" role="alert"><strong>${escapeHTML(t("list_blocked"))}</strong><ul>${reasons.map(reason => `<li>${escapeHTML(reason)}</li>`).join("")}</ul></div>` : "") +
-    (complete ? `<p>${escapeHTML(t(listWindow.removing ? "list_remove_none" : "list_complete"))}</p>` : "") + group("list_leaving", plan.leaving) + group("list_coming", plan.coming) + group("list_staying", plan.staying) +
+    (complete ? `<p>${escapeHTML(t(listWindow.removing ? "list_remove_none" : "list_complete"))}</p>` : "") + outgoing + group("list_coming", plan.coming) + group("list_staying", plan.staying) +
     `<p class="muted">${escapeHTML([others ? counted("list_others", others) : "", limited ? inGame(limited, t("list_places", {used: limited.used, after: limited.after, limit: limited.limit})) : ""].filter(Boolean).join(" · "))}</p>`;
 }
 async function runList(event) {
@@ -2980,7 +3020,9 @@ async function runList(event) {
   if (!result) return;
   if (result.done) {
     $("#list-dialog").close();
+    if (listWindow.removing) $("#label-filter").focus();
     toast([result.installed.length ? t("list_installed", {count: result.installed.length}) : "", result.removed.length ? counted("list_removed", result.removed.length) : "",
+      result.removed_files > result.removed.length ? counted("file_count", result.removed_files) : "",
       result.installed.length ? t("reload_hint") : ""].filter(Boolean).join(" ") || t("list_complete"), false, 7000);
   } else if (result.plan) { listWindow.plan = result.plan; listWindow.request++; showListPlan(result.changed ? box(escapeHTML(t("list_changed"))) : ""); }
   else previewList(box(`<strong>${escapeHTML(t("list_stopped"))}</strong> ${escapeHTML(listReason(result.failed))}<ul>${[
@@ -3271,7 +3313,7 @@ async function start() {
       pendingLists.set(label.id, clicked);
       await action(() => api("label/edit", {archive, label_id: label.id, ...clicked}), "labels_saved");
       if (pendingLists.get(label.id) === clicked) pendingLists.delete(label.id);
-      renderLabelFilter();
+      render();
     };
     $("#label-edit").onclick = editChosenLabel;
     $("#list-install").onclick = () => openListDialog(false);

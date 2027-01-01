@@ -1387,8 +1387,13 @@ class Library:
 
         @cache
         def picture_there(relative):
+            """Its size in bytes, 0 when it is not there."""
             # Several display sizes share a file. Check it once per response, then recheck on the next refresh.
-            return os.path.isfile(os.path.join(image_root, relative))
+            try:
+                facts = os.stat(os.path.join(image_root, relative))
+            except (OSError, ValueError):
+                return 0
+            return facts.st_size if S_ISREG(facts.st_mode) else 0
 
         def original_status(path, relative, checks):
             # Also used before the first scan and between scans after a failed import.
@@ -1445,11 +1450,15 @@ class Library:
             # The first screenshot is the title picture on the card.
             belongings["screenshots"] = by_entry("SELECT s.* FROM screenshots s LEFT JOIN screenshot_order o ON o.shot_id = s.id "
                                                  "ORDER BY o.position IS NULL, o.position, s.added_at, s.rowid")
-            variants = {}
+            variants, sizes = {}, {}
             for item in db.execute("SELECT shot_id, name, width, height, relative_path FROM screenshot_variants ORDER BY shot_id, name"):
-                if item["name"] in ("480", "960", "gr") and not picture_there(item["relative_path"]):
+                shown = item["name"] in ("480", "960", "gr")
+                size = shown and picture_there(item["relative_path"])
+                if shown and not size:
                     continue
                 variants.setdefault(item["shot_id"], {})[item["name"]] = {"width": item["width"], "height": item["height"]}
+                if item["name"] in ("480", "gr"):
+                    sizes.setdefault(item["shot_id"], {})[item["name"]] = size
             in_folder = {item["entry_id"]: item["folder_id"] for item in db.execute("SELECT entry_id, folder_id FROM entry_folders")}
             label_ids = by_entry("SELECT entry_id, label_id FROM entry_labels ORDER BY label_id")
             for row in db.execute("SELECT e.*, r.rating FROM entries e LEFT JOIN entry_ratings r ON e.id = r.entry_id ORDER BY e.archived_at DESC"):
@@ -1461,6 +1470,7 @@ class Library:
                 entry["installations"] = [item for item in entry["installations"] if installed(item)]
                 for shot in entry["screenshots"]:
                     shot["variants"] = variants.get(shot["id"], {})
+                    shot["bytes"] = sizes.get(shot["id"], {})  # an export tells beforehand how large it gets
                     if not picture_there(shot["thumbnail_path"]):
                         shot["thumbnail_available"] = False
                     if not picture_there(shot["relative_path"]):
@@ -2842,6 +2852,7 @@ class Library:
                 else:
                     self.target_files(folder, suffix)
             room()
+            self.require_original(self.archive, original)
             source = self.archive / original["relative_path"]
             before = file_identity(source)
             data = source.read_bytes()
@@ -2912,6 +2923,18 @@ class Library:
             valid = False
         self.record_check(root, name, valid)
         return valid
+
+    def require_original(self, archive, original):
+        """Before an installation: the original is whole and has no second name, through which it could change."""
+        path = archive / original["relative_path"]
+        if not path.is_file():
+            raise LibraryError("archive_missing")
+        try:
+            path.open("rb").close()
+        except OSError:  # held by another program, a virus scanner for example: nothing says that it changed
+            raise LibraryError("file_access", path=str(path)) from None
+        if not self.verified_original(archive, original):
+            raise LibraryError("archive_changed")
 
     def holds(self, db, entry_id, archive=None, required_raw=None):
         """Whether the archive has at least one original of this entry, unchanged by its hash."""
@@ -2998,6 +3021,7 @@ class Library:
             original = self.original_for(db, entry_id, "reclaimer")
             if original is None:
                 raise LibraryError("mcc_only")
+            self.require_original(self.archive, original)
             source = self.archive / original["relative_path"]
             before = file_identity(source)
             try:
@@ -3033,9 +3057,8 @@ class Library:
     @contextmanager
     def installation_copy(self, archive, original, target, progress):
         """Keep the unfinished copy out of MCC and Reclaimer. Other libraries can use this folder too."""
+        self.require_original(archive, original)
         source = archive / original["relative_path"]
-        if not source.is_file():
-            raise LibraryError("archive_missing")
         before = file_identity(source)
         part = target.with_name(f"{uuid.uuid4().hex}.whfm-part")
         opened, digest = None, None

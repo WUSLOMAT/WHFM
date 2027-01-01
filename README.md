@@ -1,6 +1,6 @@
 # Wuslo's Halo File Manager (WHFM)
 
-**0.32.0 · Windows x64 · macOS browser preview** · [What's new](CHANGELOG.md)
+**0.33.0 · Windows x64 · macOS browser preview** · [What's new](CHANGELOG.md)
 
 [Download WHFM](https://github.com/WUSLOMAT/WHFM/releases/latest) · Choose the versioned **WHFM ZIP** under Assets. Extract the whole ZIP into a new folder. On Windows, open **WHFM.exe**.
 
@@ -34,7 +34,14 @@ On first launch, WHFM chooses the first supported language in your browser’s l
 
 ## Share a library
 
-Open **Import / Export → Export**. WHFM starts with all archived MCC map variants across games, even when filters hide them. Check a box for all maps, game types or films in one game. The checkboxes in the header apply to every game. Click a number to search within that group. **Select visible** toggles the matching files and leaves the other groups alone. To export a folder, open it in **Library**, clear any filters you do not need, choose **Select visible** and click **Export**. Check **Folders** to include the folder assignments. Folders, labels, versions and small pictures are optional. Ratings start off.
+Open **Import / Export → Export**. WHFM starts with all archived MCC map variants across games, even when filters hide them. Check a box for all maps, game types or films in one game. The checkboxes in the header apply to every game. Click a number to search within that group. **Select visible** toggles the matching files and leaves the other groups alone. To export a folder, open it in **Library**, clear any filters you do not need, choose **Select visible** and click **Export**. Check **Folders** to include the folder assignments. Folders, labels, versions and pictures are optional. Ratings start off.
+
+With **Include pictures** selected, choose **Picture size** for a data ZIP or a pack.
+
+- **Full size** (default) shares the large WebP copy in your library. For example, a 1920 × 1080 library copy keeps its resolution in the ZIP. Original photos stay on your device.
+- **Small** limits pictures to 480 pixels on the longer side. Choose it for a smaller ZIP. With **Small**, WHFM leaves game type labels out of the ZIP.
+
+WHFM hides **Picture size** when you clear **Include pictures** or the selection has no pictures. Game type labels can still require WHFM 0.33.0. Clear **Labels** as well if the recipient uses an earlier version and the preview shows this requirement.
 
 ![Export preview with synthetic data](docs/sharing.png)
 
@@ -42,13 +49,15 @@ Click **Next (preview)** and check the files before sending. Creator names and X
 
 Click **Download data package** to save **WHFM-Daten.zip**. Share that ZIP. Recipients can download the application separately. Changing your selection or options brings back **Next (preview)**.
 
-Packages with a manual version order, game restrictions on folders or labels without the list option require WHFM 0.29.0 or later. To share with older versions, clear the corresponding options under **Export**. Films and packages over 512 MiB require at least WHFM 0.28.0. The preview tells you when this applies and shows the download size. Allow enough space for a temporary copy of the package during export and import.
+**Using an earlier version?** Update to WHFM 0.33.0 or later to open a ZIP with full-size screenshots or game type labels. Alternatively, ask the sender to export it again with **Picture size → Small** and check the minimum version in the preview.
+
+Packages with a manual version order, game restrictions on folders or labels without the list option require WHFM 0.29.0 or later. To share with older versions, clear the corresponding options under **Export**. Films and packages over 512 MiB require at least WHFM 0.28.0. The estimated ZIP size includes pictures. The preview shows the actual download size. Allow enough space for a temporary copy of the package during export and import.
 
 To receive files, leave **WHFM-Daten.zip** zipped. Open **Import / Export → Import**, select it, review the entries and confirm. Existing local details take priority. Importing the same package again reuses known variants and pictures. Nothing is installed in MCC until you choose to install it.
 
 ## Make a pack
 
-Open **Packs → Create pack**, give it a name and choose the maps, game types and films to include. You can also select entries in your library, click **Export** and tick **Save as a pack**. Check the preview and save the ZIP. The first edition needs WHFM 0.30.0 or later. Use WHFM 0.30.1 or later for pack updates with named history.
+Open **Packs → Create pack**, give it a name and choose the maps, game types and films to include. You can also select entries in your library, click **Export** and tick **Save as a pack**. Check the preview and save the ZIP. Packs with full-size screenshots or game type labels require WHFM 0.33.0 or later. With **Small**, the first edition requires WHFM 0.30.0 and editions with named history require WHFM 0.30.1 or later.
 
 Use **Edit and export** for the next version. Choose the updated variant beside the previous one under **Choose updated variants**. Recipients can import the latest ZIP directly. They can review which entries changed and keep earlier files. **Remove from list** removes the pack’s history while keeping library files.
 
@@ -86,15 +95,17 @@ For a separate library, pass `--state-dir` and a free `--port` to the launcher. 
 
 Choose **Online gallery → Load from GitHub**. Browse **Map variants → Halo 3 – OG** for individual maps or **Packs** for a complete set. Click a card or open it with the keyboard. Its catalog information appears first.
 
-For a map or game type up to 2 MB, WHFM downloads the ZIP when you open the card. It checks the file and displays the available screenshots and details. A match by content opens your existing library entry. A matching name alone is not enough. For a pack, film or larger item, opening the card shows only the catalog information.
+For an individual map or game type, opening the card downloads its ZIP if the file is 8 MB or smaller. WHFM checks the ZIP and shows the available screenshots and details. Select a screenshot to enlarge it. A match by content opens your existing library entry. A matching name alone is not enough. For a pack, film or larger item, opening the card shows only the catalog information.
 
 Choose **Download and preview** to review an import. WHFM can reuse the verified ZIP from the current gallery session. Confirm the preview to add the item to your library.
+
+**Already have the small pictures?** If the publisher has added larger screenshots, choose **Download and preview** directly on the gallery card and confirm the import again. Changing the picture size alone keeps the same pack version, so you won’t see a pack update notice.
 
 **Load automatically when opened** is off by default. WHFM can reuse the catalog for up to five minutes. Use the refresh arrow to check immediately. You can enable pack update notices separately under **Settings → Updates**. A pack update requires a matching pack ID and a newer version. Downloading individual maps does not subscribe you to updates for the full pack.
 
 ## Clear filters
 
-Choose **×** when a filter is active. It clears the current search, selected game and other filters while keeping your selection, folder and sort order.
+Choose **×** when a filter is active. It clears the current search, selected game and other filters while keeping your selection, folder and sort order. Switching to a game with no matching entries can close a folder or clear a Project Reclaimer selection. Clearing the filters won’t restore either.
 
 ## Program updates
 

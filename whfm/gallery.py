@@ -25,7 +25,7 @@ MAX_CATALOG = 2 * 1024 * 1024
 MAX_LABELS = 64 * 1024
 MAX_THUMBNAIL = 256 * 1024
 CACHED_THUMBNAILS = 64  # At most 16 MiB of verified WebP bytes per library.
-MAX_DETAIL = 2 * 1024 * 1024
+MAX_DETAIL = 8 * 1024 * 1024
 ZIP_CACHE = 32 * 1024 * 1024
 CATALOG_SECONDS = 5 * 60
 MAX_ASSET = 2 * 1024 ** 3 - 1
@@ -319,8 +319,13 @@ class Gallery:
                 metadata = {key: meta[key] for key in fields if key in meta}
                 metadata["map"] = MAP_NAMES.resolve(meta)
                 pictures = [b64encode(files[name].read()).decode("ascii") for name in entry["pictures"]]
+                # The import reader has verified both sizes and the mapping. Keep the
+                # small images for the strip, and the same indices for the lightbox.
+                large = manifest.get("large", {})
+                full = {i: b64encode(files[large[name]].read()).decode("ascii")
+                        for i, name in enumerate(entry["pictures"]) if name in large}
         check()
-        return {"metadata": metadata, "pictures": pictures}
+        return {"metadata": metadata, "pictures": pictures, "large": full}
 
     def download(self, item, check, *, memory=False):
         # Only small variants from the current gallery visit are shared. Concurrent opens

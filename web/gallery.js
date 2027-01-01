@@ -168,7 +168,7 @@ async function showGalleryInfo(identifier) {
   const current = () => opened === galleryDetailOpened && dialog.open && packView === "gallery" &&
     session === gallerySession && state.archive === archive;
   const type = t({map:"map_variant", gametype:"game_type", film:"film", pack:"pack_single"}[item.kind]);
-  const small = ["map", "gametype"].includes(item.kind) && item.size <= 2 * 1024 * 1024;
+  const small = ["map", "gametype"].includes(item.kind) && item.size <= 8 * 1024 * 1024;
   $("#gallery-info-title").textContent = item.name;
   $("#gallery-info-type").textContent = [item.games.map(gameLabel).join(" · ").toLocaleUpperCase(lang), type].join(" • ");
   $("#gallery-info-original").hidden = true;
@@ -196,7 +196,7 @@ async function showGalleryInfo(identifier) {
   $("#gallery-info-content").scrollTop = 0;
   if (!small) return;
   try {
-    const {metadata, pictures} = await api("gallery/detail", {id:identifier, sha256:item.sha256, gallery_session:session});
+    const {metadata, pictures, large} = await api("gallery/detail", {id:identifier, sha256:item.sha256, gallery_session:session});
     if (!current()) return;
     const local = state.entries.find(entry => entry.digest === metadata.digest);
     if (local) {
@@ -204,16 +204,16 @@ async function showGalleryInfo(identifier) {
       openDetail("entry:" + local.id);
       return;
     }
-    renderGalleryDetail(item, metadata, pictures);
+    renderGalleryDetail(item, metadata, pictures, large);
     status.textContent = "";
   } catch (error) {
     if (!current()) return;
     status.className = "notice";
-    status.textContent = error.message || t("error_gallery_unavailable");
+    status.textContent = error.code === "import_invalid" ? t("error_gallery_zip") : error.message || t("error_gallery_unavailable");
   }
 }
 
-function renderGalleryDetail(item, meta, pictures) {
+function renderGalleryDetail(item, meta, pictures, large = {}) {
   const original = $("#gallery-info-original"), fields = $("#gallery-info-fields");
   original.textContent = meta.name;
   original.hidden = !meta.name || meta.name === item.name;
@@ -223,7 +223,7 @@ function renderGalleryDetail(item, meta, pictures) {
   const keys = isGametype(meta) ? ["base_mode", "creator"] : ["map", "creator", "map_id"];
   for (const key of [...keys, "file_size", "variant_date"]) {
     if (!shown(fieldLevel(key, meta))) continue;
-    const value = key === "creator" ? creator.name || meta.author_field : fieldText(variant, key);
+    const value = key === "creator" ? creator.name : fieldText(variant, key);
     if (value === "") continue;
     const row = document.createElement("div"), label = document.createElement("dt"), text = document.createElement("dd");
     label.textContent = fieldLabel(key === "creator" ? creator.key : key, key === "variant_date" && timeShown(3));
@@ -234,7 +234,8 @@ function renderGalleryDetail(item, meta, pictures) {
   }
   fields.hidden = false;
   if (!pictures.length) return;
-  const shots = pictures.map(data => ({galleryImage:"data:image/webp;base64," + data, filename:item.name}));
+  const webp = data => "data:image/webp;base64," + data;
+  const shots = pictures.map((data, i) => ({galleryImage:webp(large[i] || data), filename:item.name}));
   const image = $("#gallery-info-image");
   image.src = shots[0].galleryImage;
   image.hidden = false;
@@ -244,7 +245,7 @@ function renderGalleryDetail(item, meta, pictures) {
     frame.className = "shot";
     button.className = "shot-open";
     button.type = "button";
-    img.src = shot.galleryImage;
+    img.src = webp(pictures[i]);
     img.alt = `${shot.filename} · ${i + 1} / ${shots.length}`;
     img.loading = "lazy";
     img.draggable = false;  // as in the library
@@ -322,9 +323,12 @@ function bindGallery() {
     $("#gallery-info-pictures .screenshots").replaceChildren();
     $("#gallery-info-image").removeAttribute("src");
     if (lightbox.shots[0]?.galleryImage) {
+      $("#lightbox").close();
       lightboxLoad++;
+      clearTimeout(lightboxErrorTimer);
       lightbox.shots = [];
       $("#lightbox-image").removeAttribute("src");
+      $("#lightbox-image").alt = $("#lightbox-counter").textContent = $("#lightbox-caption").textContent = "";
     }
   });
   $("#gallery-folder-picture").onclick = () => prepareGalleryPicture();

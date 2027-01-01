@@ -548,7 +548,7 @@ class ShareTest(unittest.TestCase):
         folder, = [f for f in lib.state()["folders"] if f["name"] == "Forts"]
         lib.edit_folder(folder["id"], "Forts", games=["Halo3", "HaloReach"])
         lib.label_entries([a, b], name="Tag")
-        no_meta = {**sharing.OPTIONS, "folders": False, "labels": False, "groups": False}
+        no_meta = {**sharing.OPTIONS, "folders": False, "labels": False, "groups": False, "large": False}
         for field in ("folders", "labels", "groups"):
             package = self.export(selection=[a, b], options={**no_meta, field: True})
             self.assertEqual(package.preview["format"], 3, field)
@@ -561,7 +561,8 @@ class ShareTest(unittest.TestCase):
             row, = json.loads(data.read("manifest.json"))["groups"]
             self.assertNotIn("order", row)
             self.assertIsNone(row["entries"][0]["parent"])
-        package = self.export(selection=[a, b, self.ids["PrivateFilm"]])
+        self.assertEqual(self.export(selection=[a, b, self.ids["PrivateFilm"]]).preview["format"], 6)
+        package = self.export(selection=[a, b, self.ids["PrivateFilm"]], options={**sharing.OPTIONS, "large": False})
         self.assertEqual(package.preview["format"], 3)
         payload = self.data_zip(package)
         with ZipFile(BytesIO(payload)) as data:
@@ -1104,6 +1105,8 @@ class ShareTest(unittest.TestCase):
         selection = [film, a, mode]
         fresh = {"name": "Friday maps"}
         preview = post("export/preview", selection=selection, pack=fresh)
+        self.assertEqual(preview["format"], 6)
+        preview = post("export/preview", selection=selection, pack=fresh, options={**sharing.OPTIONS, "large": False})
         self.assertEqual(preview["format"], 4)
         self.assertEqual(self.library.state()["packs"], [])
         post("export/discard", id=preview["id"])
@@ -1277,14 +1280,100 @@ class ShareTest(unittest.TestCase):
         self.library.move_to_folder([b], self.library.state()["folders"][0]["id"])
         _, data = self.pack_download([a, b], {"name": "Forts"})
         plan = self.pack_import(lib, data)
-        self.assertTrue({"label", "group", "folder"} <= {c["field"] for c in plan.preview["conflicts"]})
+        self.assertEqual([c["field"] for c in plan.preview["conflicts"]], ["group"])
         state = plan.apply()
-        self.assertEqual(state["folders"], before["folders"])
+        details = lambda state: [{key: value for key, value in folder.items() if key != "revision"} for folder in state["folders"]]
+        self.assertEqual(details(state), details(before))  # the revision names the members as well
         self.assertEqual(state["version_groups"], before["version_groups"])
-        self.assertEqual(next(l for l in state["labels"] if l["name"] == "Friday"), before["labels"][0])
+        friday = next(l for l in state["labels"] if l["name"] == "Friday")
+        self.assertEqual([friday[key] for key in ("id", "as_list", "count")], [before["labels"][0]["id"], True, 2])
         entry = next(e for e in state["entries"] if e["id"] == original["id"])
         self.assertEqual((entry["notes"], entry["display_name"]), ("Local", "My name"))
-        self.assertIsNone(next(e for e in state["entries"] if e["id"] != original["id"])["folder_id"])
+        # The first map came into this folder alone, so the second one joins it.
+        self.assertEqual({e["folder_id"] for e in state["entries"]}, {before["folders"][0]["id"]})
+
+    def test_a_single_map_and_its_pack_arrive_together_in_any_order(self):
+        """Somebody tries one map of the gallery first and then takes the whole pack."""
+        self.sharing_server_for_pack = self.sharing_server()
+        a, b, mode, other = (self.ids[name] for name in ("Castle", "Castle v2", "My mode", "Other"))
+        source = self.library
+        source.move_to_folder([b], source.state()["folders"][0]["id"])
+        source.label_entries([a, b, mode, other], name="OG", as_list=True)
+        single, game_type = (self.data_zip(self.export(selection=[key])) for key in (a, other))
+        _, pack = self.pack_download([a, b, mode], {"name": "OG"})
+
+        def places(lib):
+            state = lib.state()
+            labels = {label["id"]: (label["name"], label["as_list"]) for label in state["labels"]}
+            folders = {folder["id"]: folder["name"] for folder in state["folders"]}
+            return {e["metadata"]["name"]: (folders.get(e["folder_id"]), {labels[key] for key in e["label_ids"]}) for e in state["entries"]}
+
+        def fresh(name):
+            lib = Library(self.root / name)
+            self.addCleanup(lib.close)
+            lib.save_settings({"archive_root": str(self.root / (name + "-library")), "never_lookup": True})
+            return lib
+        found = {}
+        for name, order in (("pack", [pack]), ("later", [pack, single]), ("first", [single, pack])):
+            lib = fresh(name)
+            for data in order:
+                plan = self.pack_import(lib, data)
+                plan.apply()
+            found[name] = places(lib)
+            self.assertFalse(self.pack_import(lib, pack).changes)
+        self.assertEqual(found["pack"]["Castle v2"], ("Forts", {("Friday", True), ("Other list", True), ("OG", True)}))
+        self.assertEqual(found["pack"]["My mode"], (None, {("OG", True)}))
+        self.assertEqual(found["later"], found["pack"])
+        self.assertEqual(found["first"], found["pack"])
+        # The last preview was the pack after the single map.
+        self.assertEqual((plan.preview["folders"], plan.preview["labels"]), (1, 4))
+        self.assertEqual(sorted((row["name"], row["count"]) for row in plan.preview["existing_labels"]), [("Friday", 1), ("OG", 2)])
+        self.assertFalse({"folder", "label"} & {c["field"] for c in plan.preview["conflicts"]})
+        # A game type of the same list brings the label without any map, and somebody can have made the folder beforehand.
+        lib = fresh("type")
+        lib.create_folder("map", "forts")
+        self.pack_import(lib, game_type).apply()
+        plan = self.pack_import(lib, pack)
+        plan.apply()
+        now = places(lib)
+        self.assertEqual(now.pop("Other"), (None, {("OG", True)}))
+        self.assertEqual({name: (folder and folder.title(), labels) for name, (folder, labels) in now.items()}, found["pack"])
+        self.assertFalse(self.pack_import(lib, pack).changes)
+
+        # What the user arranged stays: a map that left the folder and the label, and a folder that only has the same name.
+        lib = fresh("arranged")
+        self.pack_import(lib, single).apply()
+        state = lib.state()
+        key = state["entries"][0]["id"]
+        lib.move_to_folder([key], lib.create_folder("map", "Mine")["folder_id"])
+        lib.label_entries([key], remove=[next(label["id"] for label in state["labels"] if label["name"] == "OG")])
+        plan = self.pack_import(lib, pack)
+        plan.apply()
+        now = places(lib)
+        # Folder and label were empty by then, so the new ones fill them. The moved map stays where it is.
+        self.assertEqual((now["Castle"], now["Castle v2"][0]), (("Mine", {("Friday", True)}), "Forts"))
+        self.assertEqual([("OG", True) in now[name][1] for name in ("Castle v2", "My mode")], [True, True])
+        self.assertLessEqual({("Castle", "folder"), ("OG", "label")}, {(c["name"], c["field"]) for c in plan.preview["conflicts"]})
+
+        # A folder and a label with maps of somebody's own only have the same name.
+        lib = fresh("own")
+        (self.maps / "own.mvar").write_bytes(fixtures.sample("Own map"))
+        source_id = next(s["id"] for s in self.library.scan()["sources"] if s["metadata"]["name"] == "Own map")
+        key = self.library.archive_sources([source_id])["entry_ids"][0]
+        self.pack_import(lib, self.data_zip(self.export(selection=[key]))).apply()
+        key = lib.state()["entries"][0]["id"]
+        lib.move_to_folder([key], lib.create_folder("map", "Forts")["folder_id"])
+        lib.label_entries([key], name="OG", as_list=False)
+        # A game type of the pack in this label says nothing about the maps in it.
+        self.pack_import(lib, self.data_zip(self.export(selection=[mode]))).apply()
+        self.assertEqual(places(lib)["My mode"][1], {("OG", False)})
+        plan = self.pack_import(lib, pack)
+        plan.apply()
+        now = places(lib)
+        self.assertEqual(now["Own map"], ("Forts", {("OG", False)}))
+        self.assertEqual({now[name][0] for name in ("Castle", "Castle v2", "My mode")}, {None})
+        self.assertFalse({label for name in ("Castle", "Castle v2") for label, _ in now[name][1]} & {"OG"})
+        self.assertLessEqual({("Forts", "folder"), ("OG", "label")}, {(c["name"], c["field"]) for c in plan.preview["conflicts"]})
 
     def test_packs_reimport_can_restore_files_without_reapplying_metadata(self):
         self.sharing_server_for_pack = self.sharing_server()
@@ -2057,7 +2146,8 @@ class ShareTest(unittest.TestCase):
         self.assertNotEqual(path.read_bytes(), before)
 
     def test_missing_shared_import_image_restores_all_sizes_in_place(self):
-        data = self.data_zip(self.export(selection=[self.ids["Castle"]]))
+        from whfm import sharing
+        data = self.data_zip(self.export(selection=[self.ids["Castle"]], options={**sharing.OPTIONS, "large": False}))
         lib = self.recipient()
         imported = self.pack_import(lib, data).apply()
         shot, = imported["entries"][0]["screenshots"]
@@ -2096,13 +2186,15 @@ class ShareTest(unittest.TestCase):
         lib = self.recipient()
         with ZipFile(BytesIO(payload)) as archive:
             total = sum(member.file_size for member in archive.infolist())
-            added = total - archive.getinfo("manifest.json").file_size
+            manifest = json.loads(archive.read("manifest.json"))
+            # A folder takes one file for its picture, the large one.
+            added = total - sum(archive.getinfo(name).file_size for name in ("manifest.json", manifest["folders"][0]["cover"]))
             newer = BytesIO()
             with ZipFile(newer, "w") as updated:
                 for name in archive.namelist():
                     raw = archive.read(name)
                     if name == "manifest.json":
-                        raw = json.dumps({**json.loads(raw), "format":6, "new_field":True}).encode()
+                        raw = json.dumps({**json.loads(raw), "format":7, "new_field":True}).encode()
                     updated.writestr(name, raw)
         with self.subTest("size"):
             plan = importing.Import(lib, str(lib.archive), payload)
@@ -2193,7 +2285,8 @@ class ShareTest(unittest.TestCase):
                 self.export(selection=bad)
         # Exercise both sides of the format boundary without a half-gigabyte fixture.
         with patch.object(sharing, "MAX_PACKAGE", 1024):
-            large = self.export(selection=[self.ids["Castle"]])
+            self.assertEqual(self.export(selection=[self.ids["Castle"]]).preview["format"], 6)
+            large = self.export(selection=[self.ids["Castle"]], options={**sharing.OPTIONS, "large": False})
             self.assertEqual(large.preview["format"], 2)
             self.assertEqual(large.preview["items"][0]["color"], "green")
             self.assertTrue(large.image(large.preview["images"][0]["file"]).startswith(b"RIFF"))
@@ -2660,7 +2753,7 @@ os._exit(41)
         self.assertNotIn("size", package.preview)
         with ZipFile(BytesIO(self.data_zip(package))) as data:
             manifest = json.loads(data.read("manifest.json"))
-            self.assertEqual(manifest["format"], 1)
+            self.assertEqual((manifest["format"], len(manifest["large"])), (6, 2))
             for name in data.namelist():
                 if name.endswith((".mvar", ".bin")):
                     self.assertRegex(name, r"^files/[0-9]+\.(mvar|bin)$")
@@ -2681,7 +2774,7 @@ os._exit(41)
                 if name.endswith(".webp"):
                     with Image.open(BytesIO(raw)) as image:
                         self.assertEqual(image.format, "WEBP")
-                        self.assertLessEqual(max(image.size), 480)
+                        self.assertLessEqual(max(image.size), 1300 if name in manifest["large"].values() else 480)
                         self.assertFalse(image.getexif())
                 else:
                     originals.append(raw)
@@ -2866,10 +2959,11 @@ os._exit(41)
         self.assertEqual((member["designation"], member["parent_id"]), ("v2", a["id"]))
         shot, = a["screenshots"]
         self.assertEqual(set(shot["variants"]), {"gr", "960", "480"})
-        self.assertEqual(len(list((lib.archive / "images").rglob("*.webp"))), 1)
-        for path in (lib.archive / shot["relative_path"], lib.folder_image_path(folder["cover_id"])):
+        self.assertEqual(len(list((lib.archive / "images").rglob("*.webp"))), 2)
+        for path, edge in ((lib.archive / shot["relative_path"], 1300), (lib.archive / shot["thumbnail_path"], 480),
+                           (lib.folder_image_path(folder["cover_id"]), 960)):
             with Image.open(path) as image:
-                self.assertEqual(max(image.size), 480)
+                self.assertEqual(max(image.size), edge)
         lib.rate_entry(a["id"], 10)
         lib.edit_entry(a["id"], {"display_name":"Local", "creator":"Local author", "notes":"Keep me"})
         before = self.snapshot(lib.archive)
@@ -2902,9 +2996,9 @@ os._exit(41)
         package = self.data_zip(self.export())
         steps = []
         first = Import(lib, root, package, lambda n, total: steps.append((n, total)))
-        self.assertEqual(steps[-1], (4, 4))
+        self.assertEqual(steps[-1], (8, 8))  # two pictures in two sizes, each read and then planned for
         state = first.apply()
-        self.assertEqual(steps[-1], (4, 4))
+        self.assertEqual(steps[-1], (7, 7))  # four planned for, three written: a folder has one file for its picture
         group, = state["version_groups"]
         lib.change_versions("update", group_id=group["id"], previous_name=group["name"], name="New local name", changes={})
         (self.maps / "next.mvar").write_bytes(fixtures.sample("Castle v3"))
@@ -2981,10 +3075,11 @@ os._exit(41)
         from whfm import sharing, importing
         from unittest.mock import patch
         data = self.data_zip(self.export())
+        older = self.data_zip(self.export(options={**sharing.OPTIONS, "large": False}))
         lib = self.recipient()
         before = self.snapshot(lib.archive)
 
-        def changed(edit):
+        def changed(edit, data):
             out = BytesIO()
             with ZipFile(BytesIO(data)) as original:
                 files = {path: original.read(path) for path in original.namelist()}
@@ -3001,15 +3096,19 @@ os._exit(41)
             files[path] = b"wrong"
             m["files"][path] = {"size": 5, "sha256": hashlib.sha256(files[path]).hexdigest()}
 
+        def at_least_three(m):
+            m.update(format=max(3, m["format"]))  # otherwise the newest format would be refused for its number alone
+
+        with self.assertRaisesRegex(LibraryError, "import_invalid"):
+            importing.Import(lib, str(lib.archive), changed(lambda m, f: m["folders"][0].update(games=["Halo3"]), older))
         for edit in (lambda m, f: m.update(format=0),
-                     lambda m, f: m["folders"][0].update(games=["Halo3"]),
-                     lambda m, f: (m.update(format=3), m["folders"][0].update(games=["Halo3", "Halo3"])),
-                     lambda m, f: (m.update(format=3), m["folders"][0].update(games=["bad"])),
-                     lambda m, f: (m.update(format=3), m["labels"][0].update(as_list=1)),
-                     lambda m, f: (m.update(format=3), m["groups"][0].update(order=[1, 1])),
-                     lambda m, f: (m.update(format=3), m["groups"][0].update(order=[True, 2])),
-                     lambda m, f: (m.update(format=3), m["groups"][0].update(order=[9999])),
-                     lambda m, f: (m.update(format=3), m["groups"][0].update(order=sorted(
+                     lambda m, f: (at_least_three(m), m["folders"][0].update(games=["Halo3", "Halo3"])),
+                     lambda m, f: (at_least_three(m), m["folders"][0].update(games=["bad"])),
+                     lambda m, f: (at_least_three(m), m["labels"][0].update(as_list=1)),
+                     lambda m, f: (at_least_three(m), m["groups"][0].update(order=[1, 1])),
+                     lambda m, f: (at_least_three(m), m["groups"][0].update(order=[True, 2])),
+                     lambda m, f: (at_least_three(m), m["groups"][0].update(order=[9999])),
+                     lambda m, f: (at_least_three(m), m["groups"][0].update(order=sorted(
                          [e["id"] for e in m["groups"][0]["entries"]], key=lambda n: not any(
                              e["id"] == n and e["parent"] for e in m["groups"][0]["entries"])))),
                      lambda m, f: m["entries"][0].update(rating=True),
@@ -3025,11 +3124,13 @@ os._exit(41)
                      lambda m, f: f.pop(m["entries"][0]["file"]),
                      lambda m, f: m["files"][m["entries"][0]["file"]].update(sha256="0" * 64),
                      invalid_image):
-            with self.assertRaisesRegex(LibraryError, "import_invalid"):
-                importing.Import(lib, str(lib.archive), changed(edit))
-        for key in ("MAX_PACKAGE", "MAX_FILES", "MAX_PREVIEW", "MAX_ORIGINAL", "MAX_MANIFEST"):
+            for package in (data, older):
+                with self.assertRaisesRegex(LibraryError, "import_invalid"):
+                    importing.Import(lib, str(lib.archive), changed(edit, package))
+        for key in ("MAX_PACKAGE", "MAX_FILES", "MAX_PREVIEW", "MAX_LARGE_PICTURE", "MAX_ORIGINAL", "MAX_MANIFEST"):
+            package = older if key == "MAX_PACKAGE" else data  # a limit of the first format only
             with patch.object(sharing, key, 1), self.assertRaisesRegex(LibraryError, "share_size"):
-                importing.Import(lib, str(lib.archive), data)
+                importing.Import(lib, str(lib.archive), package)
         for broken in (data[:-1], data[:12], b"bad"):
             with self.assertRaisesRegex(LibraryError, "import_invalid"):
                 importing.Import(lib, str(lib.archive), broken)

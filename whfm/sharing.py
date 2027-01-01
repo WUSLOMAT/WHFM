@@ -3,6 +3,7 @@
 from collections import Counter
 from contextlib import contextmanager
 import errno
+from functools import partial
 import hashlib
 from io import BytesIO
 import os
@@ -19,13 +20,14 @@ from PIL import Image
 from .films import HEADER_SIZE, parse_film
 from .games import FILM_HEADER, GAMES, film_digest, parse_game_film, parse_game_variant
 from .transfer import CHUNK, _identity, file_identity
-from .images import decode, encode, ImageError, target_size
+from .images import ahead, decode, encode, ImageError, LARGE_SIZES, target_size
 from .library import LibraryError, plain_variant
 from . import packs
 from .parser import is_download
 
 
-OPTIONS = {"folders": True, "labels": True, "groups": True, "ratings": False, "pictures": True}
+# "large" off: small pictures only, in a format that older versions read.
+OPTIONS = {"folders": True, "labels": True, "groups": True, "ratings": False, "pictures": True, "large": True}
 SUFFIX = {"map": ".mvar", "gametype": ".bin", "film": ".mov"}
 MAX_PACKAGE = 512 * 1024 * 1024  # Compatibility ceiling for format 1
 MAX_LARGE_PACKAGE = 64 * 1024 ** 3
@@ -37,6 +39,9 @@ SPACE_RESERVE = 64 * 1024 ** 2
 MAX_ORIGINAL = 16 * 1024 * 1024
 MAX_MANIFEST = 8 * 1024 * 1024
 MAX_PREVIEW = 2 * 1024 * 1024
+SMALL_EDGE = 480
+LARGE_EDGE = max(LARGE_SIZES)
+MAX_LARGE_PICTURE = 8 * 1024 * 1024  # pure noise at the largest setting takes 4.4 MB
 
 
 def check_space(folder, size):
@@ -196,13 +201,36 @@ def thumbnail(source, generated=False):
     if generated and len(source) <= MAX_PREVIEW and simple_webp(source):
         try:
             with Image.open(BytesIO(source), formats=["WEBP"]) as image:
-                if max(image.size) <= 480:
+                if max(image.size) <= SMALL_EDGE:
                     image.load()
                     return source
         except Exception as error:
             raise ImageError("invalid_image") from error
     image = decode(source)
-    return encode(image, target_size(image.size, 480, "long"), "1x")
+    return encode(image, target_size(image.size, SMALL_EDGE, "long"), "1x")
+
+
+def large_picture(source, known=False):
+    """The bytes of a large view for a package, or None when it is no larger than the small one. WHFM's own file goes as it is,
+    decoded once unless its checksum is known. An original in a library from before 0.3.0 can carry metadata: converted."""
+    if len(source) <= MAX_LARGE_PICTURE and simple_webp(source):
+        try:
+            with Image.open(BytesIO(source), formats=["WEBP"]) as image:
+                edge = max(image.size)
+                if edge <= SMALL_EDGE:
+                    return None
+                if edge <= LARGE_EDGE:
+                    if not known:
+                        image.load()
+                    return source
+        except Exception as error:
+            raise ImageError("invalid_image") from error
+    image = decode(source)
+    size = target_size(image.size, LARGE_EDGE, "long", LARGE_EDGE)
+    data = encode(image, size, "gr") if max(size) > SMALL_EDGE else None
+    if data and len(data) > MAX_LARGE_PICTURE:
+        raise ImageError("image_too_large")
+    return data
 
 
 def protected_pictures(library):
@@ -259,6 +287,8 @@ class Writer:
         self.options, self.cache, self.progress = options, cache, progress
         self.jobs = []
         self.previews = []
+        self.views = []
+        self.pictures = 0
         self.checked = checked
         self.protected = protected
         self.systems = Counter()
@@ -268,6 +298,9 @@ class Writer:
         self.preview = package.preview
         self.manifest = {"format": 1, "entries": [], "folders": [], "labels": [], "groups": [], "files": {}}
         self.total = 0
+
+    def need(self, number):
+        self.manifest["format"] = max(self.manifest["format"], number)
 
     def reserve(self, size):
         self.total += size
@@ -307,13 +340,49 @@ class Writer:
             if len(raw) > MAX_PREVIEW:
                 raise LibraryError("share_size")
             self.preview["pictures"] += 1
-            file = f"pictures/{self.preview['pictures']}.webp"
-            self.add(file, raw)
-            self.package.picture_sources.add(root / path)
+            file = self.add_picture(raw, root / path)
             self.preview["images"].append({"name": name, "file": file})
             return file, bool(expected)
         self.preview["skipped"].append({"name": name, "reason": "picture"})
         return None, False
+
+    def add_picture(self, data, source):
+        # Large ones are named like small ones: older versions refuse other names as invalid instead of asking for an update.
+        self.pictures += 1
+        file = f"pictures/{self.pictures}.webp"
+        self.add(file, data)
+        self.package.picture_sources.add(source)
+        return file
+
+    def read_large(self, root, job):
+        """The large view of a picture in the package: its bytes, whether they are the stored file, and whether its checksum was
+        known. None when the small one is all there is; an ImageError when it cannot go along. Runs beside the writer."""
+        *_, shot, path = job
+        if not self.options["large"] or path is None:
+            return None
+        if self.protected is None or root / path in self.protected:
+            return ImageError("protected_image")
+        try:
+            source = read_file(root, path, 64 * 1024 * 1024)
+            expected = shot["checksums"].get(path) if shot else None
+            if expected and digest(source) != expected:
+                return ImageError("changed_image")
+            data = large_picture(source, known=bool(expected))
+        except (ImageError, OSError) as error:
+            return ImageError(str(error))
+        return data and (data, data is source, bool(expected))
+
+    def large(self, root, file, name, shot, path, found):
+        if isinstance(found, ImageError):
+            self.preview.setdefault("small_only", []).append(name)
+            return
+        data, stored, known = found
+        target = self.manifest.setdefault("large", {})[file] = self.add_picture(data, root / path)
+        self.need(6)
+        self.preview["images"][-1]["large"] = target
+        if shot and stored and not known:
+            # Decoded just now. The checksum spares the next export that, and tells a later import whether the file is still whole.
+            self.views.append((path, self.manifest["files"][target]["sha256"], shot["id"], path))
 
     def film(self, root, entry, rows, name):
         # A .film is eligible only when this very film has an MCC source too (same whole-file identity).
@@ -437,7 +506,8 @@ class Writer:
                 for shot in entry["screenshots"]:
                     paths = [path for path in (shot["thumbnail_path"], shot["relative_path"], shot.get("medium_path"))
                              if path and (root / path).parent == root / "images" / key]
-                    self.jobs.append((item, paths, name, "480" in shot["variants"], shot))
+                    self.jobs.append((item, paths, name, "480" in shot["variants"], shot,
+                                      shot["relative_path"] if shot["relative_path"] in paths else None))
         if types or selection:
             raise LibraryError("share_selection")
         self.preview["systems"] = [{"user": user, "machine": machine, "local": local, "count": count}
@@ -450,25 +520,30 @@ class Writer:
                 item = {"name": name, "kind": folder["kind"], "color": folder["color"], "entries": members, "cover": None}
                 if folder["games"]:
                     item["games"] = folder["games"]
-                    self.manifest["format"] = 3
+                    self.need(3)
                 self.manifest["folders"].append(item)
                 for n in members:
                     self.preview["items"][n - 1].update(folder=name, color=folder["color"], folder_games=folder["games"])
                 if folder["cover_id"] and self.options["pictures"]:
-                    self.jobs.append((item, [f"folder-images/{folder['cover_id']}.webp"], name, True, None))
-        # Formats 1–5 only allow map references in labels. Report omitted names
-        # locally, without adding them to the ZIP or changing the pack version.
+                    path = f"folder-images/{folder['cover_id']}.webp"
+                    self.jobs.append((item, [path], name, True, None, path))
+        # Formats 1–5 only allow map references in labels. With small pictures, which are for them, report omitted
+        # names locally, without adding them to the ZIP or changing the pack version.
         omitted = []
         for label in state["labels"] if self.options["labels"] else ():
             assigned = [e for e in included if label["id"] in e["label_ids"]]
-            if any(e["metadata"]["kind"] == "gametype" for e in assigned):
+            modes = any(e["metadata"]["kind"] == "gametype" for e in assigned)
+            if modes and not self.options["large"]:
                 omitted.append(label["name"])
-            members = [ids[e["id"]] for e in assigned if e["metadata"]["kind"] == "map"]
+                modes = False
+            members = [ids[e["id"]] for e in assigned if e["metadata"]["kind"] == "map" or modes and e["metadata"]["kind"] == "gametype"]
             if members:
                 item = {"name": label["name"], "entries": members}
                 if not label["as_list"]:
                     item["as_list"] = False
-                    self.manifest["format"] = 3
+                    self.need(3)
+                if modes:
+                    self.need(6)
                 self.manifest["labels"].append(item)
                 for n in members:
                     preview = self.preview["items"][n - 1]
@@ -485,7 +560,7 @@ class Writer:
                 info = {"name": group["name"], "entries": members}
                 if len(chosen) > 1 and all(v["position"] is not None for v in chosen):
                     info["order"] = [ids[v["entry_id"]] for v in sorted(chosen, key=lambda v: v["position"])]
-                    self.manifest["format"] = 3
+                    self.need(3)
                     for position, n in enumerate(info["order"], 1):
                         self.preview["items"][n - 1]["position"] = position
                 self.manifest["groups"].append(info)
@@ -504,9 +579,12 @@ class Writer:
                 names.append(row["name"] + (f" ({versions})" if versions else ""))
         check_links(self.manifest)
         self.progress(0, len(self.jobs))
-        for index, (item, paths, name, generated, shot) in enumerate(self.jobs, 1):
+        found = ahead(partial(self.read_large, root), self.jobs)
+        for index, ((item, paths, name, generated, shot, source), view) in enumerate(zip(self.jobs, found, strict=True), 1):
             path, verified = self.picture(root, paths, name, generated, shot)
             if path:
+                if view:
+                    self.large(root, path, name, shot, source, view)
                 if "cover" in item:
                     item["cover"] = path
                 else:
@@ -515,6 +593,8 @@ class Writer:
                         self.previews.append((self.manifest["files"][path]["sha256"], shot["id"],
                                               shot["thumbnail_path"], shot["relative_path"]))
             self.progress(index, len(self.jobs))
+        if self.manifest["format"] == 6:
+            self.manifest.setdefault("large", {})
         # Only count ratings and pictures that made it into the package.
         self.preview["names"]["ratings"] = [item["name"] for item in self.preview["items"] if item["rating"]]
         self.preview["names"]["pictures"] = [preview["name"] for preview, item in zip(self.preview["items"], entries)
@@ -522,7 +602,8 @@ class Writer:
         self.preview["names"]["pictures"].extend(folder["name"] for folder in self.manifest["folders"] if folder["cover"])
         if self.package.project:
             info = self.package.project.describe(self.preview, ids)
-            self.manifest.update(format=5 if info["history"] else 4, pack=info)
+            self.need(5 if info["history"] else 4)
+            self.manifest["pack"] = info
             self.package.project.manifest = packs.signature(self.manifest)
             self.package.filename = "-".join(filter(None, ("WHFM-Pack", in_filename(info["name"]), f"v{info['version']}.zip")))
         data = json.dumps(self.manifest, ensure_ascii=False, separators=(",", ":")).encode()
@@ -537,6 +618,8 @@ class Writer:
 
 def prepare(library, types=None, archive=None, *, selection=None, options=None, pack=None, operation_id=None, cache=None, progress=lambda count, total: None):
     options = OPTIONS if options is None else options
+    if isinstance(options, dict):
+        options = {"large": False, **options}  # an edition saved before 0.33.0 is fetched again as it was
     if not isinstance(options, dict) or options.keys() != OPTIONS.keys() or not all(type(v) is bool for v in options.values()):
         raise LibraryError("share_selection")
     if cache is None:
@@ -578,7 +661,7 @@ def prepare(library, types=None, archive=None, *, selection=None, options=None, 
                     raise LibraryError("share_size")
                 if size <= MAX_PACKAGE or package.preview["format"] >= 2:
                     # Remember an actual export from a fallback size, even if that file is later lost.
-                    if writer.previews:
+                    if writer.previews or writer.views:
                         with library.lock:
                             if root != library.archive:
                                 raise LibraryError("export_expired")
@@ -586,6 +669,8 @@ def prepare(library, types=None, archive=None, *, selection=None, options=None, 
                                 db.executemany("""INSERT OR IGNORE INTO screenshot_previews (shot_id, digest)
                                     SELECT id, ? FROM screenshots WHERE id=? AND thumbnail_path=? AND relative_path=?""",
                                                writer.previews)
+                                db.executemany("""INSERT OR IGNORE INTO screenshot_files (shot_id, path, digest)
+                                    SELECT id, ?, ? FROM screenshots WHERE id=? AND relative_path=?""", writer.views)
                     return package
             except BaseException:
                 package.close()

@@ -3444,6 +3444,10 @@ label.setting-row {
 #export-size {
   font-weight:600
 }
+/* The button then names the real size. */
+#export-form:has(#export-data:not([hidden])) #export-size {
+  display:none
+}
 #export-form .dialog-actions {
   margin-top:8px;
   gap:8px

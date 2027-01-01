@@ -58,7 +58,8 @@ class BatchTest(unittest.TestCase):
         stamp = path.stat().st_mtime_ns
         path.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
         os.utime(path, ns=(stamp, stamp))
-        self.assertEqual(self.run_batch([key])[key]["reason"], "archive_changed")
+        with mock.patch("whfm.library.copy_file", side_effect=AssertionError("nothing to copy")):
+            self.assertEqual(self.run_batch([key])[key]["reason"], "archive_changed")
         self.assertFalse(next(e for e in lib.state()["entries"] if e["id"] == key)["originals"][0]["present"])
 
     def test_changed_batch_source_only_allows_cleanup_of_an_independent_duplicate(self):
@@ -68,6 +69,7 @@ class BatchTest(unittest.TestCase):
         different = fixtures.sample("Other")
 
         def intervene(source, part, *args):
+            source.write_bytes(different)  # after the check that comes before the copy
             copied = copy_file(source, part, *args)
             if change == "missing":
                 source.unlink()
@@ -79,7 +81,7 @@ class BatchTest(unittest.TestCase):
 
         for change in ("same", "missing", "restored", "part"):
             with self.subTest(change=change):
-                path.write_bytes(different)
+                path.write_bytes(expected)
                 with mock.patch("whfm.library.copy_file", intervene):
                     result = self.run_batch([key])[key]
                 self.assertEqual((result["status"], result["reason"]), ("rejected", "archive_changed"))

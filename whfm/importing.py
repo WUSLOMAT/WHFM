@@ -317,7 +317,8 @@ class Plan:
         self.source = source
         self.sql, self.copy_sql, self.writes = [], [], {}
         self.summary = {"new": 0, "known": 0, "pictures": 0, "conflicts": [], "items": [], "names": []}
-        self.summary.update(folders=0, labels=0, versions=0, ratings=0, existing_labels=[], repairs=[], repair_backups=[], kept=[], mcc_films=[])
+        self.summary.update(folders=0, labels=0, versions=0, ratings=0, enlarged=0, existing_labels=[], repairs=[], repair_backups=[], kept=[],
+                            mcc_films=[])
         self.repairs = {}
         self.ids, self.names = {}, {}
         self.pack = "pack" in source.manifest
@@ -357,15 +358,19 @@ class Plan:
         existing = {row["digest"]: row for row in self.db.execute(
             "SELECT e.*, r.rating FROM entries e LEFT JOIN entry_ratings r ON e.id = r.entry_id")}
         photos = defaultdict(list)
+        self.large_files, self.package_views = {}, {self.source.files[name].digest for name in self.source.large.values()}
         self.preview_digests = defaultdict(set)
         self.picture_files = defaultdict(dict)
         for shot, path, digest in self.db.execute("SELECT shot_id, path, digest FROM screenshot_files"):
             self.picture_files[shot][path] = digest
         for shot, digest in self.db.execute("SELECT shot_id, digest FROM screenshot_previews"):
             self.preview_digests[shot].add(digest)
-        for row in self.db.execute("""SELECT s.*, t.digest AS thumbnail_digest, v.relative_path AS medium
+        for row in self.db.execute("""SELECT s.*, t.digest AS thumbnail_digest, v.relative_path AS medium, g.width, g.height,
+                    o.relative_path AS kept_original
                 FROM screenshots s LEFT JOIN screenshot_thumbnails t ON t.shot_id=s.id AND t.path=s.thumbnail_path
-                LEFT JOIN screenshot_variants v ON v.shot_id=s.id AND v.name='960'"""):
+                LEFT JOIN screenshot_variants v ON v.shot_id=s.id AND v.name='960'
+                LEFT JOIN screenshot_variants g ON g.shot_id=s.id AND g.name='gr'
+                LEFT JOIN screenshot_variants o ON o.shot_id=s.id AND o.name='original'"""):
             photos[row["entry_id"]].append(row)
         for item in self.source.manifest["entries"]:
             self.source.check()
@@ -438,28 +443,119 @@ class Plan:
                     self.conflict(name, "rating")
             self.screenshots(key, item["pictures"], photos[key])
 
+    def large_file(self, row):
+        """The checksum of a known picture's large file, None if nothing says it, and whether that file is whole, None if it
+        cannot be read right now."""
+        if row["id"] in self.large_files:
+            return self.large_files[row["id"]]
+        relative = row["relative_path"]
+        expected, whole = self.picture_files[row["id"]].get(relative), False
+        if (self.root / relative).is_file():
+            try:
+                data = sharing.read_file(self.root, relative, 64 * 1024 * 1024)
+                actual = sharing.digest(data)
+                if expected:
+                    whole = actual == expected
+                else:
+                    if actual not in self.package_views:  # those were decoded already
+                        decode(data)
+                    expected, whole = actual, True
+            except ImageError:
+                pass
+            except OSError:
+                whole = None
+        self.large_files[row["id"]] = expected, whole
+        return expected, whole
+
+    def large_wanted(self, row, path):
+        """Whether a known picture takes the package's large view: it came small from a package, or its own large file is gone
+        or broken. Everything else stays as it is, whatever the package says: a whole picture of one's own is never replaced."""
+        relative = row["relative_path"]
+        if path not in self.source.large:
+            return False
+        if relative == row["thumbnail_path"]:
+            # WHFM keeps a checksum in screenshot_files for what it made itself, and none for what came small from a package.
+            return (row["filename"] == "preview.webp" and not row["kept_original"] and relative not in self.picture_files[row["id"]]
+                    and max(row["width"] or 0, row["height"] or 0) <= sharing.SMALL_EDGE)
+        _, whole = self.large_file(row)
+        if whole is None:
+            self.summary.setdefault("unchecked", []).append(str(self.root / relative))
+        elif not whole and (self.root / relative).is_file():
+            self.summary["kept"].append(str(self.root / relative))
+            self.add("INSERT OR IGNORE INTO protected_images VALUES (?)", relative)
+        return whole is False
+
+    def add_large(self, key, path, row):
+        """Beside the small file, which stays for the cards. Nothing is removed."""
+        name = self.source.large[path]
+        target = f"images/{key}/{self.source.key('large', (path, row['id']))}-gr.webp"
+        self.writes[target] = name
+        self.add("UPDATE screenshots SET relative_path=? WHERE id=?", target, row["id"])
+        medium = row["medium"]
+        shared = not medium or medium in (row["relative_path"], row["thumbnail_path"]) or not (self.root / medium).is_file()
+        for size in ("gr", "960") if shared else ("gr",):
+            self.add("INSERT OR REPLACE INTO screenshot_variants VALUES (?, ?, ?, ?, ?)",
+                     row["id"], size, target, *self.source.pictures[name])
+        self.add("INSERT OR REPLACE INTO screenshot_files VALUES (?, ?, ?)", row["id"], target, self.source.files[name].digest)
+        self.summary["enlarged"] += 1
+
+    def same_small(self, paths):
+        """{checksum of a small picture: {checksum of its large view, or None: path}}. Two screenshots can differ in a detail and
+        still look exactly the same when small."""
+        found = defaultdict(dict)
+        for path in paths:
+            view = self.source.large.get(path)
+            found[self.source.files[path].digest].setdefault(view and self.source.files[view].digest, path)
+        for same in found.values():
+            if len(same) > 1:
+                same.pop(None, None)
+        return found
+
+    def pair(self, rows, same):
+        """Which of these pictures of the package each known one is, as [(path, known one)]: by its large file, the rest in
+        order. Also returns the paths of those that are new."""
+        def possible(view, row):
+            # The same small file comes from the same encoder, which makes the same large one from the same screenshot. So
+            # another large file of the same size is another screenshot; one of another size can be the same.
+            if view is None or row["relative_path"] == row["thumbnail_path"] or self.large_file(row)[0] in (None, view):
+                return True
+            return (row["width"], row["height"]) != self.source.pictures[self.source.large[same[view]]]
+
+        pairs, taken = [], set()
+        exact = lambda known: None not in same and self.large_file(known[0])[0] in same
+        for known in sorted(rows, key=exact, reverse=True):
+            row = known[0]
+            fitting = [self.large_file(row)[0]] if exact(known) else [view for view in same if possible(view, row)]
+            if fitting:
+                view = next((view for view in fitting if view not in taken), fitting[0])
+                taken.add(view)
+                pairs.append((same[view], known))
+        return pairs, [path for view, path in same.items() if view not in taken]
+
     def screenshots(self, key, paths, local):
         if not paths:
             return
         wanted = {self.source.files[p].digest for p in paths}
-        existing = set()
-        missing = defaultdict(list)
+        # Either size of a picture names it. Everything below goes by the small one.
+        views = {self.source.files[view].digest: self.source.files[p].digest for p in paths if (view := self.source.large.get(p))}
+        missing, owners = defaultdict(list), defaultdict(list)
         for row in local:
             thumb, large = row["thumbnail_path"], row["relative_path"]
             absent = not (self.root / thumb).is_file()
             known = self.preview_digests[row["id"]] & wanted
             if row["thumbnail_digest"] in wanted:
                 known.add(row["thumbnail_digest"])
+            known.update(views[digest] for digest in self.picture_files[row["id"]].values() if digest in views)
             if not known:
                 sources = [thumb, large]
                 if row["medium"]:
                     sources.append(row["medium"])
-                checksums = self.picture_files[row["id"]]
+                checksums = dict(self.picture_files[row["id"]])
                 if row["thumbnail_digest"]:
                     checksums[thumb] = row["thumbnail_digest"]
-                digest = matches_picture(self.root, sources, wanted, checksums)
+                digest = matches_picture(self.root, sources, wanted | views.keys(), checksums)
                 if digest:
-                    known.add(digest)
+                    known.add(views.get(digest, digest))
             if not known:
                 continue
             if not absent:
@@ -476,16 +572,25 @@ class Plan:
                     self.add("INSERT OR IGNORE INTO protected_images VALUES (?)", thumb)
                 except OSError:
                     self.summary.setdefault("unchecked", []).append(str(self.root / thumb))
-                    existing.update(known)
+                    for digest in known:
+                        owners[digest].append((row, False, False))
                     continue
-            existing.update(known)
-            if absent:
-                # Prefer the last verified card file over any older fallback aliases.
-                for digest in ({row["thumbnail_digest"]} if row["thumbnail_digest"] in known else known):
+            # Prefer the last verified card file over any older fallback aliases.
+            current = {row["thumbnail_digest"]} if row["thumbnail_digest"] in known else known
+            for digest in sorted(known):
+                if absent and digest in current:
                     missing[digest].append(row)
-        repaired = set()
+                owners[digest].append((row, absent, digest in current))
+        enlarge, new = defaultdict(list), set()
+        for digest, same in self.same_small(paths).items():
+            pairs, unknown = self.pair(owners[digest], same)
+            new.update(unknown)
+            for path, (row, absent, current) in pairs:
+                if current:
+                    enlarge[path].append((row, absent))
+        repaired, enlarged = set(), set()
         for path in paths:
-            self.source.advance(1)
+            self.source.advance(2 if path in self.source.large else 1)
             digest = self.source.files[path].digest
             for row in missing.pop(digest, ()):
                 saved = row["id"]
@@ -507,17 +612,27 @@ class Plan:
                 self.add("INSERT OR REPLACE INTO screenshot_thumbnails VALUES (?, ?, ?)", saved, target, digest)
                 self.add("INSERT OR IGNORE INTO screenshot_previews VALUES (?, ?)", saved, digest)
                 self.summary["pictures"] += 1
-            if digest in existing:
+            for row, absent in enlarge[path]:
+                if row["id"] not in enlarged and self.large_wanted(row, path):
+                    enlarged.add(row["id"])
+                    self.add_large(key, path, row)
+                    self.summary["pictures"] += not absent
+            if path not in new:
                 continue
-            existing.add(digest)
+            view = self.source.large.get(path)
             shot = self.source.key("shot", path)
-            target = f"images/{key}/{shot}-gr.webp"
+            # Both files keep the one name that a restart after an interruption knows, also in an older version.
+            target = large = f"images/{key}/{shot}-gr.webp"
             self.writes[target] = path
-            self.add("INSERT INTO screenshots VALUES (?, ?, ?, ?, ?, ?)", shot, key, target, target, "preview.webp", self.source.date)
+            if view:
+                large = f"images/{key}/{self.source.key('large', (path, shot))}-gr.webp"
+                self.writes[large] = view
+                self.add("INSERT INTO screenshot_files VALUES (?, ?, ?)", shot, large, self.source.files[view].digest)
+            self.add("INSERT INTO screenshots VALUES (?, ?, ?, ?, ?, ?)", shot, key, large, target, "preview.webp", self.source.date)
             self.add("INSERT INTO screenshot_thumbnails VALUES (?, ?, ?)", shot, target, digest)
             self.add("INSERT INTO screenshot_previews VALUES (?, ?)", shot, digest)
-            for size in ("gr", "960", "480"):
-                self.add("INSERT INTO screenshot_variants VALUES (?, ?, ?, ?, ?)", shot, size, target, *self.source.pictures[path])
+            for size, file, name in (("gr", large, view or path), ("960", large, view or path), ("480", target, path)):
+                self.add("INSERT INTO screenshot_variants VALUES (?, ?, ?, ?, ?)", shot, size, file, *self.source.pictures[name])
             self.summary["pictures"] += 1
 
     def folders(self):
@@ -530,7 +645,10 @@ class Plan:
             name, kind, color = folder["name"], folder["kind"], folder["color"]
             self.summary["names"].append(name)
             row = existing.get((kind, name.casefold()))
-            if self.pack and row:
+            # A pack never touches somebody's own folder that only has the same name. One of its maps in there says that it is
+            # the same folder, as after importing that map alone: then the new ones join it. An empty one holds nothing to protect.
+            if (self.pack and row and row["id"] in assigned.values()
+                    and not any(assigned.get(self.ids[n]) == row["id"] for n in folder["entries"])):
                 self.conflict(name, "folder")
                 continue
             key = row["id"] if row else self.source.key("folder", index)
@@ -544,20 +662,21 @@ class Plan:
                 game = self.source.manifest["entries"][n - 1]["game"]
                 # A new folder brings its old members along, including ones from before its game restriction.
                 if self.pack and self.summary["items"][n - 1]["known"]:
-                    self.conflict(self.names[n], "folder")
+                    if not row or assigned.get(entry) != key:
+                        self.conflict(self.names[n], "folder")
                 elif assigned.get(entry) == key or entry not in assigned and (not row or not local_games or game in local_games):
                     members.append(entry)
                 else:
                     self.conflict(self.names[n], "folder")
             if not members:
                 if folder["cover"]:
-                    self.source.advance(1)
+                    self.source.advance(2 if folder["cover"] in self.source.large else 1)
                 continue
             if not row:
                 self.add("INSERT INTO folders VALUES (?, ?, ?, ?)", key, kind, name, self.source.date)
                 for game in games:
                     self.add("INSERT INTO folder_games VALUES (?, ?)", key, game)
-            if color:
+            if color and not (self.pack and row):
                 if not row or not row["color"]:
                     self.add("INSERT INTO folder_details VALUES (?, '', ?) ON CONFLICT(folder_id) DO UPDATE SET color=excluded.color", key, color)
                 elif color != row["color"]:
@@ -569,22 +688,46 @@ class Plan:
             cover = folder["cover"]
             if cover is None:
                 continue
-            if row and row["cover_id"]:
-                wanted = {self.source.files[cover].digest}
-                if matches_picture(self.root, [f"folder-images/{row['cover_id']}.webp"], wanted) not in wanted:
+            if self.pack and row:
+                self.source.advance(2 if cover in self.source.large else 1)
+                continue
+            # A folder has one file for its picture, so the large view takes the small one's place.
+            view = self.source.large.get(cover, cover)
+            old = row and row["cover_id"]
+            if old and not self.small_cover(old, cover, view):
+                wanted = {self.source.files[cover].digest, self.source.files[view].digest}
+                if matches_picture(self.root, [f"folder-images/{old}.webp"], wanted) not in wanted:
                     self.conflict(name, "cover")
             else:
                 cover_id = self.source.key("cover", cover)
-                self.writes[f"folder-images/{cover_id}.webp"] = cover
-                self.add("INSERT INTO folder_covers VALUES (?, ?)", key, cover_id)
+                self.writes[f"folder-images/{cover_id}.webp"] = view
+                if old:
+                    self.add("INSERT OR IGNORE INTO retired_covers VALUES (?)", old)
+                    self.add("UPDATE folder_covers SET cover_id=? WHERE folder_id=?", cover_id, key)
+                    self.summary["enlarged"] += 1
+                else:
+                    self.add("INSERT INTO folder_covers VALUES (?, ?)", key, cover_id)
                 self.summary["pictures"] += 1
-            self.source.advance(1)
+            self.source.advance(2 if cover in self.source.large else 1)
+
+    def small_cover(self, cover_id, cover, view):
+        """Whether the folder shows exactly the package's small picture, while the package has the large one as well."""
+        try:
+            return view != cover and sharing.digest(sharing.read_file(
+                self.root, f"folder-images/{cover_id}.webp", sharing.MAX_PREVIEW)) == self.source.files[cover].digest
+        except OSError:
+            return False
 
     def labels(self):
         existing = {r["name"].casefold(): r for r in self.db.execute("SELECT * FROM labels")}
         present = {tuple(r) for r in self.db.execute("SELECT label_id, entry_id FROM entry_labels")}
         plain = {r[0] for r in self.db.execute("SELECT label_id FROM plain_labels")}
         labels = self.source.manifest["labels"]
+        on_maps = set()
+        if self.pack:
+            maps = {key for key, metadata in self.db.execute("SELECT id, metadata FROM entries WHERE id IN (SELECT entry_id FROM entry_labels)")
+                    if json.loads(metadata).get("kind", "map") == "map"}
+            on_maps = {label for label, entry in present if entry in maps}
         if self.source.gallery_label is not None:
             labels = [{**self.source.gallery_label, "entries": [1]}]
         for label in labels:
@@ -592,11 +735,14 @@ class Plan:
             self.summary["names"].append(name)
             local = existing.get(name.casefold())
             if self.pack:
-                if local:
+                # As with folders: the new ones join a label of this name that a map of the pack already has, or that no map
+                # has yet, as after importing a game type of the same list alone.
+                has = {n for n in label["entries"] if local and (local["id"], self.ids[n]) in present}
+                if local and local["id"] in on_maps and not any(self.source.manifest["entries"][n - 1]["kind"] == "map" for n in has):
                     self.conflict(name, "label")
                     continue
                 numbers = [n for n in label["entries"] if not self.summary["items"][n - 1]["known"]]
-                if len(numbers) != len(label["entries"]):
+                if len(set(numbers) | has) != len(label["entries"]):
                     self.conflict(name, "label")
                 if not numbers:
                     continue
@@ -1218,17 +1364,18 @@ def verified_part(part, identity, path, raw):
     return file_identity(part) == identity and part.resolve() == part and matched
 
 
-# The names WHFM gives to copies it has not finished: a random one in MCC and Reclaimer, up to 0.29.9 after the name of the
-# destination, and a number in the folder of an import.
-PLACED_PART = re.compile(r"(?:.+\.)?[0-9a-f]{32}(?:\.(?:mvar|bin|mov|film|json))?\.whfm-part")
+# The names WHFM gives to copies it has not finished: a random one in MCC and Reclaimer, and a number in the folder of an
+# import. Up to 0.29.9 the random one followed the name of the destination. Other programs' files can look like that as well,
+# so those are only named.
+PLACED_PART = re.compile(r"[0-9a-f]{32}(?:\.(?:mvar|bin|mov|film|json))?\.whfm-part")
 STAGED_PART = re.compile(r"(?:0|[1-9][0-9]{0,5})(?:\.(?:mvar|bin|json))?\.whfm-part")
 FIRST_BYTES = 4096  # of a file, enough to tell nearly all apart
 
 
 def remove_known_parts(root, db, parts, own):
     """A leftover of an interrupted copy goes once everything in it also stands at the start of an original, or is a picture,
-    that is whole in the library right now. Anything else could be the only copy, and a name that is not WHFM's own (own, one
-    of the patterns above) somebody else's file. Returns what is left."""
+    that is whole in the library right now, by its stored checksum. Anything else could be the only copy, and a name that is
+    not WHFM's own (own, one of the patterns above) somebody else's file. Returns what is left."""
     left, originals, pictures = [], None, {}
     for part in parts:
         try:
@@ -1246,17 +1393,21 @@ def remove_known_parts(root, db, parts, own):
                 # files out; remove_known_part reads what fits again.
                 originals, registered = [], {root / name: raw for name, raw in db.execute("SELECT relative_path, raw_digest FROM originals")}
                 disputed = {root / row[0] for row in db.execute("SELECT relative_path FROM unverified_images")}
-                for path in registered.keys() | referenced_paths(root, db) - disputed:
+                checksums = defaultdict(set)
+                for name, raw in db.execute("SELECT path, digest FROM screenshot_files UNION SELECT path, digest FROM screenshot_thumbnails"):
+                    checksums[root / name].add(raw)
+                for path in registered.keys() | referenced_paths(root, db) & checksums.keys() - disputed:
                     try:
                         size = path.lstat().st_size
                         if path in registered:
                             with path.open("rb") as stream:
                                 originals.append((size, stream.read(FIRST_BYTES), path, registered[path]))
                         else:
-                            pictures.setdefault(size, []).append((path, None))
+                            pictures.setdefault(size, []).extend((path, raw) for raw in checksums[path])
                     except OSError:
                         continue
             fitting = [(path, raw) for size, first, path, raw in originals if size >= identity[2] and first.startswith(start[:FIRST_BYTES])]
+            # A picture has to be the same as a whole.
             if any(remove_known_part(part, identity, start, path, raw) for path, raw in fitting + pictures.get(identity[2], [])):
                 continue
         except (OSError, RuntimeError):
@@ -1266,17 +1417,15 @@ def remove_known_parts(root, db, parts, own):
 
 
 def remove_known_part(part, identity, start, path, raw):
-    """raw: the checksum of an original; None for a picture, which has to be the same as a whole."""
+    """raw: the stored checksum of the original or picture at path."""
     try:
-        size = path.lstat().st_size
-        if size < identity[2] or raw is None and size != identity[2]:
+        if path.lstat().st_size < identity[2]:
             return False
         with path.open("rb") as stream:  # nearly all differ here already
             if stream.read(len(start)) != start:
                 return False
         with ExitStack() as held:
             hold_read_only(path, held)
-            raw = raw or checked_copy(path)[1]
             matched = verified_part(part, identity, path, raw)
             return bool(matched) and take_back(part, matched, identity, check=lambda: bool(surviving_copy(path, raw)))
     except (OSError, ValueError, RuntimeError):
@@ -1316,7 +1465,7 @@ def discard_orphan_backup(path, backup, digest, repair, recovered=None):
             not isinstance(identity, list) or len(identity) != 5 or file_identity(path) is not None):
         return
     saved, actual = checked_copy(backup)
-    if saved and saved[:4] == tuple(identity[:4]) and actual == damaged:
+    if saved and same_after_rename(backup, saved, identity, 4) and actual == damaged:
         permanent = preserve_displaced(path.parents[2], path, saved, damaged, source=backup, backups=recovered)
         remove_checked(backup, saved, damaged, [permanent], check=lambda: file_identity(path) is None)
 
@@ -2850,6 +2999,7 @@ class Import:
         self.progress = progress
         self.data = data
         self.manifest, self.files, self.pictures, self.zip = package.unpack(data, progress, check)
+        self.large = self.manifest.get("large", {})  # the large view of a small picture, by their names in the ZIP
         try:
             self.gallery_label = gallery_label
             if gallery_label is not None:
@@ -3011,7 +3161,7 @@ class Import:
                     replay = packs.receipt(db, op, "copy", request=copy_key)
         film_bytes = sum(self.files[name].size for name in self.writes.values() if name.endswith(".mov"))
         film_bytes += sum(identity[2] for name, (identity, _) in self.reused.items() if name.lower().endswith((".mov", ".film")))
-        self.processed, self.total = 0, film_bytes + len(self.pictures) + self.preview["pictures"]
+        self.processed, self.total = 0, film_bytes + len(self.pictures) + sum(name in self.pictures for name in self.writes.values())
         self.progress(0, self.total)
         with (self.library.importing_to(self.archive) as root, self.invalidate_failed_originals(root) as invalid,
               sharing.storage_errors(), ExitStack() as active, ExitStack() as temporary):

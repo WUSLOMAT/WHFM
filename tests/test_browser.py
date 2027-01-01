@@ -76,8 +76,15 @@ class BrowserTest(unittest.TestCase):
         self.page = browser.new_page(viewport={"width": 1440, "height": 1000})
         self.addCleanup(self.page.unroute_all, behavior="ignoreErrors")
         self.page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(self.url) else route.abort())
+        # Once in a full run of 0.33.0 no card came, and more than 200 starts afterwards did not tell why.
+        said = []
+        self.page.on("requestfailed", lambda request: said.append(f"{request.url} {request.failure}"))
+        self.page.on("pageerror", lambda error: said.append(str(error)))
         self.page.goto(self.url)
-        self.page.wait_for_selector(".card-open")
+        try:
+            self.page.wait_for_selector(".card-open")
+        except Exception as error:
+            self.fail(f"no card ({error.__class__.__name__}): {said} " + self.page.evaluate("document.readyState + ' ' + document.body.innerText.slice(0, 600)"))
 
     def switch_library(self):
         page = self.page
@@ -670,6 +677,114 @@ class BrowserTest(unittest.TestCase):
         page.click("#export-create")
         page.wait_for_selector("#export-preview .blocked")
         self.assertEqual(summaries.all_text_contents(), ["", ""])
+
+    def test_an_export_offers_both_picture_sizes_and_tells_how_large_it_gets(self):
+        import test_large_pictures as large
+        page, lib = self.page, self.library
+        alpha, beta = (next(e["id"] for e in lib.state()["entries"] if e["metadata"]["name"] == name) for name in ("Alpha", "Beta"))
+        for seed in (1, 2):
+            lib.add_screenshot(alpha, f"{seed}.png", large.scene((1920, 1080), seed))
+        lib.add_screenshot(beta, "tiny.png", large.scene((300, 200), 3))
+        page.reload()
+        page.wait_for_selector(".card-open")
+        page.click("#share-button")
+        page.click("#export-button")
+        size, option = page.locator("#export-size"), page.locator("#export-picture-size select")
+        self.assertEqual(option.input_value(), "full")
+        self.assertEqual(option.locator("option").all_text_contents(), ["Full size", "Small"])
+        shots = [(lib.screenshot_path(s["id"], "gr").stat().st_size, lib.screenshot_path(s["id"], "480").stat().st_size)
+                 for e in lib.state()["entries"] if e["id"] in (alpha, beta) for s in sorted(e["screenshots"], key=lambda s: s["filename"])]
+        originals = sum(e["metadata"]["size"] for e in lib.state()["entries"] if e["id"] in (alpha, beta))
+        self.assertEqual(len(shots), 3)
+        full = originals + sum(gr + small for gr, small in shots if gr != small) + sum(small for gr, small in shots if gr == small)
+        less = originals + sum(small for _, small in shots)
+        shown = lambda value: page.evaluate("size => t('export_estimate', {size:packageSize(size)})", value)
+        self.assertEqual(size.inner_text(), shown(full))
+        page.click("#export-create")
+        page.wait_for_selector("#export-data:visible")
+        self.assertIn("Importing requires WHFM 0.33.0 or later.", page.inner_text("#export-preview"))
+        self.assertTrue(page.is_hidden("#export-size"))  # the button names the real size
+        self.assertEqual(page.locator("#export-preview .blocked").count(), 0)
+        real = page.evaluate("async () => (await (await fetch($('.export-images img').src)).arrayBuffer()).byteLength")
+        self.assertIn(real, [small for _, small in shots])
+        # The list shows the small files, a click the large one that goes along.
+        page.locator(".export-images button", has_text="Alpha").first.click()
+        page.wait_for_function("$('#share-picture img').complete && $('#share-picture img').naturalWidth === 1920")
+        page.keyboard.press("Escape")
+        # Another size makes the preview worthless, so it goes.
+        option.select_option("small")
+        self.assertEqual(page.inner_text("#export-preview"), "")
+        self.assertTrue(page.is_hidden("#export-data"))
+        self.assertEqual(size.inner_text(), shown(less))
+        page.click("#export-create")
+        page.wait_for_selector("#export-data:visible")
+        self.assertNotIn("0.33.0", page.inner_text("#export-preview"))
+        page.locator(".export-images button", has_text="Alpha").first.click()
+        page.wait_for_function("$('#share-picture img').complete && $('#share-picture img').naturalWidth === 480")
+        page.keyboard.press("Escape")
+        page.uncheck("#export-options [name=pictures]")
+        self.assertTrue(page.is_hidden("#export-picture-size"))
+        self.assertEqual(size.inner_text(), shown(originals))
+        page.check("#export-options [name=pictures]")
+        self.assertEqual(option.input_value(), "small")
+        # Nothing chosen has a picture: there is no size to choose, and the one set before no longer counts.
+        page.uncheck("[data-export-kind=map]")
+        self.assertTrue(page.is_hidden("#export-picture-size"))
+        self.assertTrue(page.evaluate("exportLarge()"))
+        page.check("[data-export-kind=map]")
+        self.assertTrue(page.is_visible("#export-picture-size"))
+        self.assertFalse(page.evaluate("exportLarge()"))
+        # A new window starts with the full size again.
+        page.click("#export-form .dialog-actions .close-dialog")
+        page.click("#share-button")
+        page.click("#export-button")
+        self.assertEqual((option.input_value(), size.inner_text()), ("full", shown(full)))
+
+    def test_an_export_names_a_picture_whose_large_file_is_gone(self):
+        import test_large_pictures as large
+        page, lib = self.page, self.library
+        alpha = next(e["id"] for e in lib.state()["entries"] if e["metadata"]["name"] == "Alpha")
+        for seed in (1, 2):
+            lib.add_screenshot(alpha, f"{seed}.png", large.scene((1920, 1080), seed))
+        for shot in next(e for e in lib.state()["entries"] if e["id"] == alpha)["screenshots"]:
+            lib.screenshot_path(shot["id"], "gr").unlink()
+        page.reload()
+        page.wait_for_selector(".card-open")
+        page.click("#share-button")
+        page.click("#export-button")
+        page.click("#export-create")
+        page.wait_for_selector("#export-data:visible")
+        notice = page.locator("#export-preview .notice")
+        self.assertIn("Only the small picture is included", notice.inner_text())
+        self.assertEqual(notice.locator("li").all_text_contents(), ["Alpha"])
+
+    def test_an_import_tells_how_many_pictures_get_their_full_size(self):
+        import test_large_pictures as large
+        from whfm import importing, sharing
+        page, lib = self.page, self.library
+        alpha = next(e["id"] for e in lib.state()["entries"] if e["metadata"]["name"] == "Alpha")
+        for seed in (1, 2):
+            lib.add_screenshot(alpha, f"{seed}.png", large.scene((1920, 1080), seed))
+        packages = []
+        for size in (False, True):
+            package = sharing.prepare(lib, selection=[alpha], options={**sharing.OPTIONS, "large": size})
+            package.file.seek(0)
+            packages.append(package.file.read())
+            package.close()
+        lib.save_settings({"archive_root": str(self.archives[1])})
+        plan = importing.Import(lib, str(lib.archive), packages[0])
+        plan.apply()
+        plan.close()
+        page.reload()
+        page.wait_for_selector(".card-open")
+        page.click("#share-button")
+        page.click("#import-button")
+        page.set_input_files("#import-file", {"name": "large.zip", "mimeType": "application/zip", "buffer": packages[1]})
+        page.wait_for_selector("#import-apply:visible")
+        self.assertEqual(page.locator("#import-preview strong").first.inner_text().replace("\xa0", " "),
+                         "New 0 \u00b7 Already in library 1 \u00b7 New pictures 0 \u00b7 In full size: 2")
+        page.click("#import-apply")
+        page.wait_for_function("state.entries.some(e => e.screenshots.length === 2 && e.screenshots.every(s => s.variants.gr.width === 1920))")
 
     def test_queued_uploads_never_write_to_the_switched_library(self):
         held, requests = [], []
@@ -5868,7 +5983,7 @@ class BrowserTest(unittest.TestCase):
         self.assertFalse(page.is_visible("#list-install"))
 
     def test_a_label_changed_elsewhere_can_be_saved_with_the_next_click(self):
-        """The refusal shows the label as it is now. Before, every further click was refused, too."""
+        """A conflict updates the revision but keeps the user's draft for the next save."""
         page, lib = self.page, self.library
         self.seed_lists()
         page.select_option("#label-filter", label="List A (3)")
@@ -5881,8 +5996,7 @@ class BrowserTest(unittest.TestCase):
             form.locator(".primary").click()
             page.wait_for_selector("#label-edit-form .form-error:not([hidden])")
             self.assertIn("Nothing was saved", form.locator(".form-error").inner_text())
-            self.assertEqual(form.locator("[name=name]").input_value(), elsewhere)
-            form.locator("[name=name]").fill(wanted)
+            self.assertEqual(form.locator("[name=name]").input_value(), wanted)
             form.locator(".primary").click()
             page.wait_for_selector("#label-edit-dialog", state="hidden")
             self.assertEqual(next(item["name"] for item in lib.state()["labels"] if item["id"] == label), wanted)
@@ -5899,6 +6013,47 @@ class BrowserTest(unittest.TestCase):
         page.click("#ask-ok")
         page.wait_for_selector("#label-edit-dialog", state="hidden")
         self.assertEqual(page.evaluate("document.activeElement.id"), "label-filter")
+
+    def test_label_assignment_conflict_keeps_name_and_tick_and_missing_label_closes_editor(self):
+        page, lib = self.page, self.library
+        self.seed_lists()
+        page.select_option("#label-filter", label="List A (3)")
+        label = page.input_value("#label-filter")
+        page.click("#label-edit")
+        form = page.locator("#label-edit-form")
+        form.locator("[name=name]").fill("My draft")
+        form.locator("[name=as_list]").uncheck()
+        entry = next(e["id"] for e in lib.state()["entries"] if e["metadata"]["name"] == "Map 6")
+        lib.label_entries([entry], add=[label])
+        form.locator(".primary").click()
+        page.wait_for_selector("#label-edit-form .form-error")
+        self.assertEqual(form.locator("[name=name]").input_value(), "My draft")
+        self.assertFalse(form.locator("[name=as_list]").is_checked())
+        form.locator(".primary").click()
+        page.wait_for_selector("#label-edit-dialog", state="hidden")
+        saved = next(e for e in lib.state()["labels"] if e["id"] == label)
+        self.assertEqual((saved["name"], saved["as_list"], saved["count"]), ("My draft", False, 4))
+        page.click("#label-edit")
+        lib.delete_label(label)
+        form.locator("[name=name]").fill("No longer there")
+        form.locator(".primary").click()
+        page.wait_for_selector("#label-edit-dialog", state="hidden")
+        self.assertEqual(page.input_value("#label-filter"), "all")
+        self.assertNotIn("My draft", page.inner_text("#label-filter"))
+        self.assertEqual(page.evaluate("document.activeElement.id"), "label-filter")
+        self.assertIn("This label no longer exists", page.inner_text("#toast"))
+        self.card("Map 1").locator(".card-check").check()
+        page.click("#label-selected")
+        button = page.locator("[data-edit-label]").first
+        also_gone = button.get_attribute("data-edit-label")
+        button.click()
+        lib.delete_label(also_gone)
+        form.locator("[name=name]").fill("Also missing")
+        form.locator(".primary").click()
+        page.wait_for_selector("#label-edit-dialog", state="hidden")
+        self.assertTrue(page.is_visible("#label-dialog"))
+        self.assertFalse(page.locator(f'[data-edit-label="{also_gone}"]').count())
+        self.assertIn("This label no longer exists", page.inner_text("#label-form .form-error"))
 
     def test_label_actions_fit_in_two_rows_at_desktop_width(self):
         page = self.page
@@ -7369,30 +7524,67 @@ class BrowserTest(unittest.TestCase):
         self.assertIn("Halo 3: 5 of 50 places used now, 7 afterwards", page.locator("#list-preview").inner_text())
         page.locator("#list-dialog .button.close-dialog").click()
 
+    def test_list_removal_names_the_only_game_even_when_filtered_out(self):
+        page, lib = self.page, self.library
+        folder = self.mcc / "LocalFiles/profile-a/HaloReach/Map"
+        folder.mkdir(parents=True)
+        for n in (1, 2):
+            (folder / f"copy-{n}.mvar").write_bytes(fixtures.sample_game("HaloReach", name="Beta"))
+        reach = next(s for s in lib.scan()["sources"] if s["metadata"]["game"] == "HaloReach")
+        entry, = lib.archive_sources([reach["id"]])["entry_ids"]
+        other = next(e["id"] for e in lib.state()["entries"] if e["metadata"]["name"] == "Beta" and e["id"] != entry)
+        lib.label_entries([entry, other], name="Twin", as_list=True)
+        lib.label_entries([entry], name="Second", as_list=True)
+        page.reload()
+        page.wait_for_selector(".card-open")
+        page.click('[data-view="library"][data-kind="map"]')
+        page.select_option("#label-filter", label="Twin (2)")
+        page.click('[data-game="Halo3"]')
+        self.assertEqual(page.inner_text("#label-filter option:checked"), "Twin (1)")
+        self.assertIn("Second (0)", page.locator("#label-filter option").all_inner_texts())
+        page.click("#list-remove")
+        page.select_option("#list-form select[name=list_profile]", "profile-a")
+        page.wait_for_function("listWindow.plan?.profile === 'profile-a'")
+        text = page.inner_text("#list-preview")
+        self.assertIn("Goes to the recycle bin (1) · 2 files", text)
+        self.assertIn("Halo: Reach (1)", text)
+        self.assertIn("Beta (2 files, also on another list)", text)
+        page.click("#list-dialog .button.close-dialog")
+        page.click('[data-game="HaloReach"]')
+        self.assertIn("Second (1)", page.locator("#label-filter option").all_inner_texts())
+        page.click("#clear-filters")
+        self.assertIn("Twin (2)", page.locator("#label-filter option").all_inner_texts())
+        self.assertEqual(len(list(folder.glob("*.mvar"))), 2)
+
     def test_a_list_is_taken_out_of_the_profile_where_it_lies(self):
         page = self.page
         folder = self.seed_lists()
         other = self.mcc / "LocalFiles/profile-b/Halo3/Map"
         self.assertTrue(other.is_dir())
         page.select_option("#label-filter", label="List A (3)")
-        self.assertEqual(page.inner_text("#list-remove"), "Delete from MCC")
+        self.assertEqual(page.inner_text("#list-remove"), "Delete list from MCC")
         page.click("#list-remove")
         page.wait_for_function("listWindow.plan !== null")
-        self.assertEqual(page.inner_text("#list-dialog-title"), "Delete from MCC · List A")
+        self.assertEqual(page.inner_text("#list-dialog-title"), "Delete list from MCC · List A")
         self.assertEqual(page.locator("#list-form select[name=list_profile] option").count(), 1)  # nothing of it lies in the other profile
         self.assertTrue(page.is_hidden("#list-from-row"))
         self.assertEqual(page.inner_text("#list-form label:visible span"), "From profile")
         preview = page.inner_text("#list-preview")
-        for part in ("Goes to the recycle bin (3)", "Map 1, Map 2, Map 3"):
+        for part in ("Goes to the recycle bin (3) · 3 files", "Halo 3 (3)", "Map 1 (also on another list), Map 2, Map 3"):
             self.assertIn(part, preview)
-        self.assertEqual((page.inner_text("#list-go"), page.evaluate("$('#list-go').classList.contains('danger')")), ("Delete from MCC", True))
+        self.assertEqual(preview.count("Halo 3"), 1)
+        self.assertEqual((page.inner_text("#list-go"), page.evaluate("$('#list-go').classList.contains('danger')")), ("Delete list from MCC", True))
         # Another program adds a copy meanwhile: first the new preview, nothing happens yet.
         (folder / "again.mvar").write_bytes(fixtures.sample("Map 2", map_id=300))
         page.click("#list-go")
         page.wait_for_selector("#list-preview .blocked")
         self.assertEqual(len(list(folder.glob("map-*.mvar"))), 4)
+        self.assertIn("Map 2 (2 files)", page.inner_text("#list-preview"))
+        self.assertIn("Goes to the recycle bin (3) · 4 files", page.inner_text("#list-preview"))
         page.click("#list-go")
         page.wait_for_selector("#list-dialog", state="hidden")
+        self.assertEqual(page.evaluate("document.activeElement.id"), "label-filter")
+        self.assertIn("4 files", page.inner_text("#toast"))
         self.assertIn("3 map variants moved to the recycle bin", page.inner_text("#toast"))
         names = sorted(fixtures.parse_variant(path.read_bytes())["name"] for path in folder.glob("*.mvar"))
         self.assertEqual([name for name in names if name.startswith("Map")], ["Map 6"])
@@ -7492,7 +7684,7 @@ class BrowserTest(unittest.TestCase):
         page.select_option("#list-form select[name=list_from]", label="List A")
         page.wait_for_function("listWindow.plan !== null")
         text = page.locator("#list-preview").inner_text()
-        for part in ("Goes to the recycle bin (2)\nMap 2, Map 3", "Will be added (2)\nMap 4, Map 5", "Stays (1)\nMap 1", "2 other files in the profile stay", "5 of 50 places used now, 5 afterwards"):
+        for part in ("Goes to the recycle bin (2) · 2 files", "Halo 3 (2)\nMap 2, Map 3", "Will be added (2)\nMap 4, Map 5", "Stays (1)\nMap 1", "2 other files in the profile stay", "5 of 50 places used now, 5 afterwards"):
             self.assertIn(part, " ".join(text.split("  ")).replace("\n\n", "\n"))
         (folder / "late.mvar").write_bytes(fixtures.sample("Late"))  # something changes after the preview
         count = len(fixtures.TRASHED)

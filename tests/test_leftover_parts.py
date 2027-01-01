@@ -9,7 +9,7 @@ from unittest import mock
 
 import test_workflow as fixtures
 from whfm import importing, sharing
-from whfm.library import Library
+from whfm.library import Library, LibraryError
 
 setUpModule = fixtures.setUpModule
 tearDownModule = fixtures.tearDownModule
@@ -68,10 +68,12 @@ class LeftoverPartsTest(unittest.TestCase):
 
     def test_only_names_of_whfm_count_and_no_preview_changes_a_file(self):
         foreign = []
-        for name, data in (("notes.whfm-part", b""), ("castle.mvar.whfm-part", self.castle), ("0.whfm-part", self.castle[:24]), ("A" * 32 + ".whfm-part", self.castle)):
+        for name, data in (("notes.whfm-part", b""), ("castle.mvar.whfm-part", self.castle), ("0.whfm-part", self.castle[:24]), ("A" * 32 + ".whfm-part", self.castle),
+                           # Up to 0.29.9 WHFM put the name of the destination before its own. Others can end like that as well.
+                           (f"castle.mvar.{5:032x}.whfm-part", self.castle), ("family.txt." + "b" * 32 + ".film.whfm-part", self.castle[:2])):
             (self.maps / name).write_bytes(data)
             foreign.append(self.maps / name)
-        own = [self.part(self.maps, 1, self.castle), self.maps / f"castle.mvar.{5:032x}.whfm-part", self.maps / f"{6:032x}.mvar.whfm-part"]
+        own = [self.part(self.maps, 1, self.castle), self.maps / f"{6:032x}.mvar.whfm-part"]
         for path in own:
             path.write_bytes(self.castle)
         key = self.entries["Castle"]["id"]
@@ -82,7 +84,29 @@ class LeftoverPartsTest(unittest.TestCase):
             self.library.preview_install_batch([key], "first")
         self.assertTrue(all(path.exists() for path in foreign + own))
         self.assertEqual(self.named(), {str(path) for path in foreign})
-        self.assertEqual([path.exists() for path in foreign + own], [True] * 4 + [False] * 3)
+        self.assertEqual([path.exists() for path in foreign + own], [True] * 6 + [False] * 2)
+
+    def test_a_picture_counts_only_with_its_stored_checksum(self):
+        """Two files broken in the same way prove nothing."""
+        key = self.entries["Castle"]["id"]
+        self.library.add_screenshot(key, "p.png", fixtures.picture((900, 600)))
+        shot, = next(entry for entry in self.library.state()["entries"] if entry["id"] == key)["screenshots"]
+        for number, size in enumerate(("480", "gr")):
+            with self.subTest(size):
+                picture = self.library.screenshot_path(shot["id"], size)
+                data = picture.read_bytes()
+                whole = self.part(self.maps, 10 + number, data)
+                self.assertEqual((self.named(), whole.exists()), (set(), False))
+                picture.write_bytes(data[:45])
+                broken = self.part(self.maps, 20 + number, data[:45])
+                self.assertEqual((self.named(), broken.read_bytes()), ({str(broken)}, data[:45]))
+                picture.write_bytes(data)
+                broken.unlink()
+        with self.library.db() as db:
+            db.execute("DELETE FROM screenshot_files")
+            db.execute("DELETE FROM screenshot_thumbnails")
+        unknown = self.part(self.maps, 30, self.library.screenshot_path(shot["id"], "gr").read_bytes())
+        self.assertEqual((self.named(), unknown.exists()), ({str(unknown)}, True))
 
     def test_many_leftovers_read_the_library_once(self):
         """Every start compares what has to stay. Parts times originals once took minutes."""
@@ -147,9 +171,9 @@ class LeftoverPartsTest(unittest.TestCase):
                 mock.patch.object(importing.Staging, "finish"):
             run(self.library)
         folder, = self.library.archive.glob(".whfm-import-*")
-        self.assertEqual(len(list(folder.glob("*.whfm-part"))), 2)
+        self.assertEqual(len(list(folder.glob("*.whfm-part"))), 3)  # the map and both sizes of its picture
         library = self.open()
-        self.assertEqual(len(self.named(library)), 2)  # not in the library yet, so they stay
+        self.assertEqual(len(self.named(library)), 3)  # not in the library yet, so they stay
         run(library)
         library = self.open()
         self.assertEqual(self.named(library), set())
@@ -168,6 +192,58 @@ class LeftoverPartsTest(unittest.TestCase):
         foreign.write_bytes(self.castle)
         library = self.open()
         self.assertEqual((self.named(library), foreign.read_bytes()), ({str(other), str(foreign)}, self.castle))
+
+
+class InstallCheckTest(unittest.TestCase):
+    """An original with a second name can change through it. The scan does not call it whole, so nothing installs it."""
+    setUp, open = LeftoverPartsTest.setUp, LeftoverPartsTest.open
+
+    def test_one_film_or_map_and_a_batch_refuse_an_unconfirmed_original(self):
+        for name, folder, target in (("Film", self.movies, "temporary"), ("Castle", self.maps, "first")):
+            for path in folder.iterdir():
+                path.unlink()
+            entry = self.entries[name]
+            source = Path(entry["originals"][0]["path"])
+            alias = self.root / (name + "-alias")
+            for batch in (False, True):
+                with self.subTest(name, batch=batch):
+                    os.link(source, alias)
+                    self.assertFalse(next(e for e in self.library.scan()["entries"] if e["id"] == entry["id"])["originals"][0]["present"])
+                    self.assertEqual(self.install(entry["id"], target, batch), "archive_changed")
+                    self.assertEqual(list(folder.iterdir()), [])
+                    alias.unlink()
+                    self.library.scan()
+                    # A virus scanner can hold it for a moment. That is no change.
+                    opened = Path.open
+                    with mock.patch.object(Path, "open", lambda path, *args, **kwargs: self.held() if path == source else opened(path, *args, **kwargs)):
+                        self.assertEqual(self.install(entry["id"], target, batch), "file_access")
+                    self.assertEqual(list(folder.iterdir()), [])
+                    self.assertIsNone(self.install(entry["id"], target, batch))
+                    copy, = folder.iterdir()
+                    self.assertEqual(copy.read_bytes(), source.read_bytes())
+                    copy.unlink()
+                    self.library.scan()
+
+    def held(self):
+        raise PermissionError(13, "in use")
+
+    def install(self, key, target, batch):
+        """None, or the code it was refused with."""
+        try:
+            if batch:
+                self.library.install_batch([key], target)
+            else:
+                self.library.install(key, target)
+        except LibraryError as error:
+            return error.code
+        thread = self.library.transfer.thread
+        if thread:
+            thread.join(30)
+        done = self.library.transfer.snapshot()
+        if batch:
+            result, = done["results"]
+            return None if result["status"] == "installed" else result["reason"]
+        return (done["error"] or {}).get("code") if isinstance(done["error"], dict) else done["error"] or None
 
 
 if __name__ == "__main__":

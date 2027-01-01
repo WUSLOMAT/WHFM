@@ -8,7 +8,14 @@ WHFM checks newly archived originals, files from data ZIPs and list copies again
 
 **Known list issue.** If another program replaces a new map during final confirmation and WHFM also fails to correct the database, WHFM reports a database error. At the next start it may suggest the list that failed. Check the maps in the profile before switching lists again.
 
-After an interrupted archive operation, WHFM uses its journal to verify temporary files. It reports unresolved archive parts and keeps complete originals without a catalog entry. It can retry one blocked repair while other originals remain available. Back up the library including hidden work folders before attempting manual recovery. After an interrupted installation, a scan reports `.whfm-part` files older than ten minutes in MCC and Reclaimer destination folders when no copy is running. WHFM keeps these files because another application or library may still own them.
+After an interrupted archive operation, WHFM uses its journal to verify temporary files. It reports unresolved archive parts and keeps complete originals without a catalog entry. It can retry one blocked repair while other originals remain available. Back up the library including hidden work folders before attempting manual recovery.
+
+After an interrupted installation, a refresh checks MCC and Reclaimer destination folders for `*.whfm-part` files older than ten minutes when this library has no copy in progress. WHFM keeps files that start with an older filename prefix and reports their paths. Automatic removal requires a name made up of 32 lowercase hexadecimal characters, an optional extension such as `.mvar` and the suffix `.whfm-part`. WHFM also checks the contents before removal.
+
+- The temporary copy must match a verified game file in the library or the beginning of a larger one. Even if the bytes match, WHFM keeps a shorter copy when it recognizes a complete film, map, game type or Reclaimer file.
+- For a picture, WHFM checks the entire temporary file against the library picture and its previously recorded checksum. If the checksum is missing or the bytes differ, the temporary file stays in place.
+
+WHFM reports files it cannot verify. Previews never clean up files. If two libraries share a destination folder, finish all transfers before refreshing either library.
 
 ## If macOS blocks start.command
 

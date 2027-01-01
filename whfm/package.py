@@ -11,6 +11,7 @@ from PIL import Image
 
 from . import packs, sharing
 from .games import film_digest
+from .images import ahead
 from .transfer import CHUNK
 from .library import FOLDER_COLORS, LibraryError, valid_games
 
@@ -124,7 +125,7 @@ def read_files(archive, count, length, large, check):
         if row.filename == "manifest.json":
             limit = sharing.MAX_MANIFEST
         elif re.fullmatch(r"pictures/[1-9][0-9]*\.webp", row.filename):
-            limit = sharing.MAX_PREVIEW
+            limit = sharing.MAX_LARGE_PICTURE
         elif re.fullmatch(r"files/[1-9][0-9]*\.mov", row.filename):
             require(row.compress_type == ZIP_STORED and row.compress_size == row.file_size)
             limit = sharing.MAX_LARGE_PACKAGE
@@ -134,28 +135,39 @@ def read_files(archive, count, length, large, check):
         if row.file_size > limit:
             raise LibraryError("share_size")
     manifest = json.loads(archive.read("manifest.json").decode("utf-8"), object_pairs_hook=unique)
-    if isinstance(manifest, dict) and type(manifest.get("format")) is int and manifest["format"] > 5:
+    if isinstance(manifest, dict) and type(manifest.get("format")) is int and manifest["format"] > 6:
         raise LibraryError("import_newer")
-    require(isinstance(manifest, dict) and type(manifest.get("format")) is int and manifest["format"] in (1, 2, 3, 4, 5))
-    fields(manifest, "format", "entries", "folders", "labels", "groups", "files", *(["pack"] if manifest["format"] >= 4 else []))
+    require(isinstance(manifest, dict) and type(manifest.get("format")) is int and 1 <= manifest["format"] <= 6)
+    number = manifest["format"]
+    pack = number in (4, 5) or number == 6 and "pack" in manifest
+    fields(manifest, "format", "entries", "folders", "labels", "groups", "files", *(["pack"] if pack else []),
+           *(["large"] if number == 6 else []))
+    large_views = manifest.get("large", {})
+    require(isinstance(large_views, dict) and all(isinstance(name, str) for name in large_views.values()))
+    # A large view belongs to one small picture, and no picture is both.
+    views = set(large_views.values())
+    require(len(views) == len(large_views) and not views & large_views.keys())
+    if any(row.file_size > sharing.MAX_PREVIEW for row in rows if row.filename.startswith("pictures/") and row.filename not in views):
+        raise LibraryError("share_size")
     if manifest["format"] == 1:
         if max(length, total) > sharing.MAX_PACKAGE:
             raise LibraryError("share_size")
         require(not large and not any(name.endswith(".mov") for name in names))
     for category in ("entries", "folders", "labels", "groups"):
         require(isinstance(manifest[category], list) and len(manifest[category]) <= sharing.MAX_FILES)
-    if manifest["format"] >= 4:
-        packs.validate(manifest["pack"], len(manifest["entries"]), manifest["format"] == 5)
+    if pack:
+        named = number == 5 or number == 6 and isinstance(manifest["pack"], dict) and bool(manifest["pack"].get("history"))
+        packs.validate(manifest["pack"], len(manifest["entries"]), named)
     sharing.check_links(manifest)
     files = manifest.pop("files")
     require(isinstance(files, dict) and files.keys() == names - {"manifest.json"})
     return manifest, {name: Member(archive, name, facts, check) for name, facts in files.items()}
 
 
-def picture(data):
+def picture(data, edge=sharing.SMALL_EDGE):
     require(sharing.simple_webp(data))
     with Image.open(BytesIO(data), formats=["WEBP"]) as image:
-        require(image.n_frames == 1 and max(image.size) <= 480)
+        require(image.n_frames == 1 and max(image.size) <= edge)
         require(not {"exif", "icc_profile", "xmp"}.intersection(image.info))
         image.load()
         return image.size
@@ -189,7 +201,8 @@ def references(manifest, entries, take_picture):
         labels.add(key)
         ids = label["entries"]
         require(isinstance(ids, list) and ids and len(ids) == len(set(ids)))
-        require(all(type(n) is int and entries[n]["kind"] == "map" for n in ids))
+        kinds = ("map", "gametype") if manifest["format"] >= 6 else ("map",)
+        require(all(type(n) is int and entries[n]["kind"] in kinds for n in ids))
     grouped = set()
     for group in manifest["groups"]:
         fields(group, "name", "entries", *optional(group, "order"))
@@ -278,6 +291,15 @@ def unpack(data, progress, check=lambda: None, *, single_variant=False):
             item["metadata"] = meta
             entries[number] = item
         references(manifest, entries, take_picture)
+        # Decoding a large view takes a tenth of a second. The ZIP itself is read here, by one thread.
+        large = manifest.get("large", {})
+        require(large.keys() <= pictures.keys() and used.isdisjoint(large.values()))
+        sizes_found = ahead(lambda data: picture(data, sharing.LARGE_EDGE), (files[name].read() for name in large.values()))
+        for name, size in zip(large.values(), sizes_found, strict=True):
+            check()
+            pictures[name] = size
+            used.add(name)
+            advance(1)
         require(entries and used == files.keys())
         result = manifest, files, pictures, archive
         archive = None  # The preview now owns it.

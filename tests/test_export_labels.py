@@ -50,6 +50,7 @@ class ExportLabelsTest(unittest.TestCase):
                 (og, self.keys["One"]), (og, self.keys["Two"]), ("extra", self.keys["Two"])])
 
     def export(self, *names, **kwargs):
+        kwargs.setdefault("options", {**sharing.OPTIONS, "large": False})  # the large pictures come in a newer format
         result = sharing.prepare(self.lib, selection=[self.keys[name] for name in names], **kwargs)
         try:
             result.file.seek(0)

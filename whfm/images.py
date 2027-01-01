@@ -1,6 +1,9 @@
 """Screenshot display files: sRGB WebP variants for cards, details and the large view."""
 
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
+import os
 
 from PIL import Image, ImageCms, ImageFilter, ImageOps
 
@@ -27,6 +30,20 @@ SRGB = ImageCms.createProfile("sRGB")
 
 class ImageError(ValueError):
     pass
+
+
+def ahead(function, items):
+    """The results in order, a few of them worked out in advance: pictures are decoded outside Python's lock, so reading the
+    large ones takes a third of the time. At most nine are held at once."""
+    workers = min(4, os.cpu_count() or 1)
+    with ThreadPoolExecutor(workers) as pool:
+        waiting = deque()
+        for item in items:
+            waiting.append(pool.submit(function, item))
+            if len(waiting) > 2 * workers:
+                yield waiting.popleft().result()
+        while waiting:
+            yield waiting.popleft().result()
 
 
 def target_size(size, limit, rule, long_edge=LONG_EDGE):

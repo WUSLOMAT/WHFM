@@ -119,7 +119,7 @@ function openExport(selected, keepOptions = false) {
   $("#export-visible").onchange = event => switchEntries(exportShown().map(field => exportEntries.get(field.value)), event.target);
   $("#export-types").onchange = ({target}) => setExportSelection([target.value], target.checked);
   form.onchange = event => {
-    if (event.target.type !== "checkbox") return;
+    if (event.target.type !== "checkbox" && event.target.name !== "large") return;
     clearExport(true);
     updateExportChoices();
   };
@@ -128,6 +128,17 @@ function openExport(selected, keepOptions = false) {
 
 function exportColumn(column) {
   return [...exportEntries.values()].filter(entry => entry.metadata.kind === column.dataset.exportKind);
+}
+
+// A choice nobody sees decides nothing.
+function exportLarge() {
+  return $("#export-picture-size").hidden || $("#export-form").elements.large.value === "full";
+}
+
+function pictureBytes(entry) {
+  const large = exportLarge();
+  return entry.screenshots.reduce((sum, {variants:{gr}, bytes}) =>
+    sum + (bytes[480] || 0) + (large && gr && Math.max(gr.width, gr.height) > 480 ? bytes.gr : 0), 0);
 }
 
 // The files of the open list that the search leaves. One tick switches just these.
@@ -167,12 +178,16 @@ function updateExportChoices() {
     number.textContent = total === count ? t("game_all") + " " + total : t("export_of", {count, total});
     number.setAttribute("aria-label", number.title + " · " + number.textContent);
   }
+  optionNames();
+  const pictures = $("#export-form").elements.pictures.checked;
   let size = 0;
-  for (const id of exportChosen) size += exportEntries.get(id).metadata.size || 0;
+  for (const id of exportChosen) {
+    const entry = exportEntries.get(id);
+    size += (entry.metadata.size || 0) + (pictures ? pictureBytes(entry) : 0);
+  }
   $("#export-size").textContent = t("export_estimate", {size:packageSize(size)});
   $("#export-create").hidden = false;
   $("#export-create").disabled = !exportChosen.size;
-  optionNames();
 }
 
 function optionNames(names) {
@@ -185,6 +200,7 @@ function optionNames(names) {
     names.ratings = included.filter(entry => entry.rating).map(exportName);
     const covers = $("#export-options [name=folders]").checked ? state.folders.filter(f => folders.has(f.id) && f.cover_id).map(f => f.name) : [];
     names.pictures = [...included.filter(e => e.screenshots.length).map(exportName), ...covers];
+    $("#export-picture-size").hidden = !$("#export-form").elements.pictures.checked || !names.pictures.length;
     for (const group of state.version_groups) {
       const shown = group.members.filter(m => grouped.has(m.entry_id));
       const versions = shown.map(m => m.designation).filter(Boolean).join(", ");
@@ -304,7 +320,7 @@ async function prepareExport(event) {
   clearExport(true);
   const request = exportRequest, form = event.target, preview = $("#export-preview");
   if (!exportChosen.size) return;
-  const options = Object.fromEntries($$("#export-options input").map(node => [node.name, node.checked]));
+  const options = {...Object.fromEntries($$("#export-options input").map(node => [node.name, node.checked])), large:exportLarge()};
   const create = $("#export-create"), session = exportSession;
   create.disabled = true;
   preview.textContent = t("export_preparing");
@@ -361,9 +377,12 @@ async function prepareExport(event) {
     const rows = skipped.map(item => `<li>${escapeHTML(item.name)} · ${escapeHTML(t("export_" + item.reason))}</li>`).join("");
     optionNames(names);
     const list = result.items.map(exportDetails).join("");
-    const shots = images.map(({file, name}) => `<button type="button"><img loading="lazy" alt="" src="/api/export/image/${result.id}/${file}"><span>${escapeHTML(name)}</span></button>`).join("");
+    const source = file => `/api/export/image/${result.id}/${file}`;
+    const shots = images.map(({file, large, name}) => `<button type="button" data-large="${source(large || file)}"><img loading="lazy" alt="" src="${source(file)}"><span>${escapeHTML(name)}</span></button>`).join("");
+    const listed = items => `<ul>${items.map(name => `<li>${escapeHTML(name)}</li>`).join("")}</ul>`;
     preview.innerHTML = packSummary(result) + `<p><strong>${escapeHTML(bound(summary))}</strong></p>
-      ${result.omitted_gametype_labels?.length ? `<div class="notice"><strong>${escapeHTML(t("export_local_gametype_labels"))}</strong><ul>${result.omitted_gametype_labels.map(name => `<li>${escapeHTML(name)}</li>`).join("")}</ul></div>` : ""}
+      ${result.omitted_gametype_labels?.length ? `<div class="notice"><strong>${escapeHTML(t("export_local_gametype_labels"))}</strong>${listed(result.omitted_gametype_labels)}</div>` : ""}
+      ${result.small_only?.length ? `<div class="notice"><strong>${escapeHTML(t("export_small_only"))}</strong>${listed([...new Set(result.small_only)])}</div>` : ""}
       ${rows ? `<div class="blocked"><strong>${escapeHTML(t("export_skipped"))}</strong><ul>${rows}</ul></div>` : ""}
       ${result.format >= 2 ? `<p class="import-notice"><strong>${escapeHTML(t("export_format" + result.format))}</strong></p>` : ""}
       ${films ? `<p class="import-notice"><strong>${escapeHTML(t("export_film_privacy"))}</strong></p>` : ""}
@@ -373,7 +392,7 @@ async function prepareExport(event) {
       ${list ? `<details><summary>${escapeHTML(t("export_list"))}</summary><ul>${list}</ul></details>` : ""}
       ${shots ? `<div class="export-images">${shots}</div>` : ""}`;
     $$(".export-images button", preview).forEach(button => button.onclick = () => {
-      $("#share-picture img").src = $("img", button).src;
+      $("#share-picture img").src = button.dataset.large;
       $("#share-caption").textContent = button.textContent;
       openWindow($("#share-picture"));
     });
@@ -482,7 +501,9 @@ function clearImport() {
 const bound = text => text.replace(/ (?=·)|(?<!·) (?=\d)|(?<=\d) /g, "\u00a0");
 
 function importSummary(result) {
-  const summary = t("import_summary", {added:result.new, known:result.known, pictures:result.pictures});
+  const {enlarged = 0} = result;
+  const summary = t("import_summary", {added:result.new, known:result.known, pictures:result.pictures - enlarged})
+    + (enlarged ? " · " + t("import_enlarged", {count:enlarged}) : "");
   // Each assignment in the translation has its own placeholder and is separated by a middle dot.
   const [heading, ...parts] = t("import_links").split("·");
   const shown = parts.filter(part => result[part.match(/\{(\w+)\}/)?.[1]] > 0);

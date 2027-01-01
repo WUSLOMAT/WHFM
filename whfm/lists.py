@@ -151,6 +151,12 @@ def make_plan(library, label_id, profile, from_id=None):
         if target and not wanted:
             raise library.error("list_empty")
         wanted_ids = {entry["id"] for entry in wanted}
+        # A second list does not protect a map from removal. Include that fact
+        # in the confirmed plan, so a change also invalidates the preview.
+        shared = {row[0] for row in db.execute("""
+            SELECT l.entry_id FROM entry_labels l JOIN labels ON labels.id=l.label_id
+            LEFT JOIN plain_labels p ON p.label_id=l.label_id
+            WHERE l.label_id<>? AND p.label_id IS NULL""", (from_id,))} if start else set()
         for entry in wanted:
             item = {"id": entry["id"], "name": name_of(entry), "game": json.loads(entry["metadata"]).get("game", "Halo3"), "digest": entry["digest"]}
             if entry["digest"] in there:
@@ -174,7 +180,7 @@ def make_plan(library, label_id, profile, from_id=None):
             if entry["id"] in wanted_ids or entry["digest"] not in there:
                 continue
             item = {"id": entry["id"], "name": name_of(entry), "game": json.loads(entry["metadata"]).get("game", "Halo3"), "digest": entry["digest"],
-                    "files": source_files(there[entry["digest"]])}
+                    "files": source_files(there[entry["digest"]]), "shared": entry["id"] in shared}
             # A matching download cannot stand in for the only original without a trailer.
             item["plain"] = [s["metadata"]["raw_digest"] for s in there[entry["digest"]] if plain_source(s)]
             if not library.holds(db, entry["id"]) or any(
@@ -211,8 +217,12 @@ def make_plan(library, label_id, profile, from_id=None):
 
 def shown(plan):
     """The plan for the page: names instead of paths and hashes."""
-    return {**{key: plan[key] for key in ("label_id", "from_id", "name", "from_name", "profile", "problems", "places", "token", "blocked")},
-            **{key: [{"name": item["name"], "game": item["game"]} for item in plan[key]] for key in ("coming", "leaving", "staying")}}
+    result = {key: plan[key] for key in ("label_id", "from_id", "name", "from_name", "profile", "problems", "places", "token", "blocked")}
+    for key in ("coming", "staying"):
+        result[key] = [{"name": item["name"], "game": item["game"]} for item in plan[key]]
+    result["leaving"] = [{"name": item["name"], "game": item["game"], "copies": len(item["files"]), "shared": item["shared"]}
+                         for item in plan["leaving"]]
+    return result
 
 
 def prepare(part, data, expected, facts=None, *, source=None):
@@ -657,5 +667,5 @@ def apply_plan(library, label_id, profile, from_id, token):
     if failed and failed["reason"] == "changed" and not installed and not removed and not unconfirmed:
         return {"done": False, "changed": True, "plan": shown(make_plan(library, label_id, profile, from_id))}
     return {"done": failed is None, "changed": False, "installed": installed, "removed": removed, "failed": failed,
-            "partly": partly, "gone": gone, "unconfirmed": unconfirmed, "unconfirmed_restores": restores,
+            "partly": partly, "gone": gone, "removed_files": len(gone), "unconfirmed": unconfirmed, "unconfirmed_restores": restores,
             "catalog_errors": catalog_errors}

@@ -27,7 +27,9 @@ def ids_from_names(root):
         if not name.startswith(root + os.sep):
             return facts
         number = int.from_bytes(hashlib.sha256(name.encode("utf-8", "surrogatepass")).digest()[:7], "big") | 1
-        fields = {key: getattr(facts, key) for key in dir(facts) if key.startswith("st_")}
+        # Python 3.15 refuses a field that the first ten values give already.
+        given = ("st_mode", "st_ino", "st_dev", "st_nlink", "st_uid", "st_gid", "st_size")
+        fields = {key: getattr(facts, key) for key in dir(facts) if key.startswith("st_") and key not in given}
         return os.stat_result((facts.st_mode, number, *tuple(facts)[2:]), fields)
 
     def name_of(descriptor):
@@ -130,6 +132,23 @@ class MovingFileIdsTest(unittest.TestCase):
         result = self.library.delete_entries([key], confirmed=self.library.check_shown([key], {entry["id"]: entry["revision"] for entry in state["entries"]}))
         self.assertEqual((result["kept"], result["unchecked"]), ([], []))
         self.assertEqual(self.whole(self.open()), ["Shared"])
+
+    def test_the_backup_of_a_repair_whose_entry_is_gone_is_kept_once(self):
+        """Renaming it to 0.old gave the damaged file another ID. Its folder stayed for good, with a warning at every start."""
+        root = self.archive
+        target = root / "files" / ("a" * 32) / ("b" * 64 + ".mvar")
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b"damaged")
+        before, damaged = transfer.file_identity(target), transfer.digest_file(target)
+        backup = root / "0.old"
+        target.rename(backup)
+        self.assertNotEqual(transfer.file_identity(backup)[:4], before[:4])
+        repair = [target.relative_to(root).as_posix(), list(before), damaged]
+        importing.discard_orphan_backup(target, backup, "b" * 64, [repair[0], list(before), "c" * 64])
+        self.assertTrue(backup.exists())  # not what the journal says
+        importing.discard_orphan_backup(target, backup, "b" * 64, repair)
+        self.assertFalse(backup.exists())
+        self.assertEqual(importing.backup_path(root, target, damaged).read_bytes(), b"damaged")
 
     def test_a_stop_between_the_file_and_the_catalog_is_finished_at_the_next_start(self):
         """The journal knows the file under its temporary name, so its number is another one by now. Path and content decide."""

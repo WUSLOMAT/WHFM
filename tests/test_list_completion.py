@@ -68,6 +68,26 @@ class ListCompletionTest(copies.PrivateCopies):
         again, result = self.take_out(self.a)
         self.assertEqual((again["leaving"], result["done"], result["removed"]), ([], True, []))
 
+    def test_removal_preview_counts_profile_copies_and_rechecks_shared_lists(self):
+        self.put("first", 4)
+        self.put("second", 1)
+        (self.folder / "duplicate.mvar").write_bytes(self.map(1))
+        self.library.label_entries([self.ids[4]], name="Not a list", as_list=False)
+        plan = self.library.plan_list(None, "first", self.a)
+        self.assertEqual(plan["leaving"], [
+            {"name": "Map 01", "game": "Halo3", "copies": 2, "shared": True},
+            {"name": "Map 02", "game": "Halo3", "copies": 1, "shared": True},
+            {"name": "Map 04", "game": "Halo3", "copies": 1, "shared": False},
+        ])
+        self.new_label("Also here", 4)
+        stale = self.library.apply_list(None, "first", self.a, plan["token"])
+        self.assertTrue(stale["changed"])
+        self.assertTrue(stale["plan"]["leaving"][-1]["shared"])
+        self.assertEqual(fixtures.TRASHED, [])
+        _, result = self.take_out(self.a)
+        self.assertEqual((result["removed_files"], len(result["removed"]), len(fixtures.TRASHED)), (4, 3, 4))
+        self.assertEqual(self.there("second"), [1])
+
     def test_taking_a_list_out_keeps_another_one_in_mind(self):
         self.run_list(self.b)
         self.put("first", 3)
