@@ -1,6 +1,6 @@
 # Wuslo's Halo File Manager (WHFM)
 
-**0.31.16 · Windows x64 · macOS browser preview** · [Deutsch](#schnellstart) · [What's new](CHANGELOG.md)
+**0.31.16 · Windows x64 · macOS browser preview** · [What's new](CHANGELOG.md)
 
 [Download WHFM](https://github.com/WUSLOMAT/WHFM/releases/latest) · Choose the versioned **WHFM ZIP** under Assets. Extract the whole ZIP into a new folder. On Windows, open **WHFM.exe**.
 
@@ -61,28 +61,6 @@ To find missing pictures, choose **Without images** in the library. Add a screen
 WHFM runs a local service at `http://127.0.0.1:5179`. Closing the desktop window waits for queued screenshots, pending quick settings and ratings. WHFM warns before discarding unsaved edits and waits for the local service it started to exit. If the service disconnects, use **Unsaved text** to copy open drafts. If the service was already running, close its original console or press **Ctrl+C** there to stop it. Both launch modes use the same library. Browser storage such as unsaved drafts is separate, so save your edits before switching. Settings and the default library are under `%LOCALAPPDATA%\WHFM`. Check **Settings → MCC & library** for your actual folders. To back up the library, stop WHFM and copy the entire library folder, including its database, files and pictures.
 
 Online creator lookup is optional. It sends creators' Xbox IDs to PlayerDB when requested. To disable it, select **Settings → Creators → Never look up online**.
-
-## Schnellstart
-
-**Wechsel von 0.31.8 oder älter** · Lade diese Version einmal von Hand herunter. Ab 0.31.9 kann das Windows-Fenster künftige Updates direkt installieren, wenn es den Dienst selbst gestartet hat. Windows kann beim Neustart **Unbekannter Herausgeber** anzeigen, weil WHFM.exe unsigniert ist. Prüfe die Quelle und vergleiche die SHA-256-Prüfsumme der ZIP mit der Angabe auf der Release-Seite. Brich bei Zweifeln ab.
-
-Lade im [GitHub-Release](https://github.com/WUSLOMAT/WHFM/releases/latest) unter **Assets** die WHFM-ZIP mit Versionsnummer herunter und entpacke sie vollständig in einen neuen Ordner.
-
-**Mac-Testfassung** · Du brauchst Python ab 3.12. Verwende nur künstliche Testdaten. macOS kann den unsignierten Starter **start.command** nach dem Download blockieren. Kann Apple die Datei nicht prüfen, wähle **Fertig** und lies zuerst die [Mac-Anleitung](docs/macos.md#deutsch). Der Starter fragt vor der Einrichtung von Pillow nach.
-
-Öffne **Online-Galerie → Von GitHub laden**. Wähle eine verfügbare Kategorie oder öffne eine empfohlene Sammlung. Unter **Kartenvarianten → Halo 3 – OG** findest du die einzelnen Karten. Unter **Pakete** gibt es die ganze Sammlung als ZIP. **Beim Öffnen automatisch laden** ist freiwillig und zunächst ausgeschaltet. Beim Öffnen eines Galeriemenüs kann WHFM einen geladenen Katalog bis zu fünf Minuten wiederverwenden. Der Aktualisieren-Pfeil lädt sofort neu. Mit **Herunterladen und prüfen** öffnest du die Vorschau. Erst nach Bestätigung übernimmt WHFM die Auswahl. **Einstellungen → Updates → Nach Paket-Updates suchen** prüft empfangene Pakete auf neue Ausgaben. Für einzeln importierte Karten gibt es keinen Pakethinweis.
-
-Beim ersten Start kannst du entscheiden, ob WHFM auf GitHub nach Programm-Updates suchen soll. Du kannst diese Wahl unter **Einstellungen → Updates** ändern. Im Windows-Fenster kannst du mit **Update laden und installieren** ein Update in einem neuen Ordner neben der laufenden Version einrichten. Bestätige den Download, speichere offene Änderungen und wähle **Jetzt neu starten** oder **Später**. Die alte Version und ihre Verknüpfungen bleiben erhalten. Im Browser, auf dem Mac oder bei einem bereits separat laufenden Dienst verwendest du **Release auf GitHub öffnen** und entpackst die ZIP selbst.
-
-**Sichere vor einem Versionswechsel die gesamte Bibliothek einschließlich versteckter Arbeitsordner.** Meldet WHFM ungeklärte Bilder, verwende für diese Bibliothek weiter 0.31.6 oder neuer. Ältere Versionen können Schutzvermerke oder unvollständige Importprotokolle übersehen und diese Bilder beim Neuaufbau oder Löschen von Einträgen entfernen.
-
-Unter Windows x64 öffnest du **WHFM.exe** per Doppelklick. WHFM.exe benötigt .NET Framework 4.8 und öffnet ein eigenes Fenster. Fehlt WebView2, öffnet sich die Seite im Standardbrowser. Für den gewohnten Browserstart doppelklicke auf **start.cmd** und lass das Konsolenfenster geöffnet. Beide Varianten verwenden dieselbe Bibliothek. Speichere offene Änderungen, bevor du wechselst. Beim Schließen wartet das App-Fenster auf Bilder, Bewertungen und die zuletzt gewählten Einstellungen. Wenn die Verbindung zum Dienst abreißt, kannst du über **Offene Texte** ungespeicherte Notizen und Versionsnamen vor dem Neustart kopieren. WHFM übernimmt beim ersten Start nach Möglichkeit die Sprache deines Browsers. Bei Bedarf wechselst du oben mit **DE** auf Deutsch. Für den Browserstart mit start.cmd sind Python und Pillow bereits enthalten.
-
-Unter **MCC-Dateien** kopierst du Karten mit **Variante archivieren** in deine **Bibliothek**. Markiere die gewünschten Einträge und klicke auf **Exportieren**. Über **Import / Export → Exportieren** startest du mit allen Karten. Ein Häkchen wählt alle Dateien einer Art für ein Spiel aus. Oben in der Tabelle gilt es für alle Spiele. Mit einem Klick auf die Zahl öffnest du die Einzelauswahl mit Suche. **Sichtbare auswählen** schaltet nur die Treffer dieser Gruppe um. Für einen ganzen Ordner öffnest du ihn in der Bibliothek, setzt die Filter zurück und wählst **Sichtbare auswählen → Exportieren**. Lass **Ordner** angehakt, wenn der Empfänger die Zuordnung übernehmen soll.
-
-Klicke auf **Weiter (Vorschau)** und prüfe besonders die Bilder und Namen. Filme enthalten die Namen und Xbox-IDs aller Mitspieler. In einigen stehen auch Windows-Benutzername und Computername. Die Vorschau zeigt die gefundenen Werte. Klicke dann auf **Datenpaket herunterladen**. Die Datei **WHFM-Daten.zip** bleibt gepackt. Der Empfänger öffnet sie über **Import / Export → Importieren**. Für eine eigene Versionsreihenfolge, Ordner mit Spielauswahl oder Labels ohne Listenfunktion braucht er WHFM 0.29.0 oder neuer. Für ältere Versionen kannst du die entsprechenden Optionen beim Export abwählen. Filme und Pakete über 512 MiB brauchen mindestens WHFM 0.28.0. Empfänger können WHFM separat herunterladen.
-
-Unter **Pakete → Paket erstellen** kannst du deiner Auswahl einen Namen geben. **Bearbeiten und exportieren** öffnet die letzte Fassung erneut. Unter **Überarbeitete Varianten zuordnen** wählst du den Nachfolger einer bisherigen Variante. Empfänger können die neueste ZIP direkt importieren. Für die erste Version benötigen sie WHFM 0.30.0 oder neuer, für Updates mit Namensabgleich WHFM 0.30.1 oder neuer. Der Bibliotheksfilter **Ohne Bilder** zeigt dir, wo du noch Screenshots ergänzen kannst.
 
 ## macOS browser preview
 

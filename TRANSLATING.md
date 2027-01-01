@@ -32,25 +32,25 @@ Leave a key out rather than guess. For a language MCC does not have, leave out a
 
 ## Words that must be the same everywhere
 
-Choose one word for each and keep it in all texts. German is given as an example.
+Choose one word for each and keep it in all texts.
 
-| English | Meaning | German |
-|---|---|---|
-| library | WHFM's own collection | Bibliothek |
-| archive (verb), archived | copy a file from MCC into the library | archivieren, archiviert |
-| install | copy it from the library back into MCC | installieren |
-| map variant | a map saved in Forge | Kartenvariante |
-| base map | the untouched map of the game | Grundkarte |
-| game type | a saved set of rules | Spieltyp |
-| film | a recorded match | Film |
-| folder | a folder in the library, never one on the disk where that could be mixed up | Ordner |
-| label | a tag for map variants; several on one variant are possible | Label |
-| list | all map variants with one label | Liste |
-| versions, group | several variants of the same map kept together | Versionen, Gruppe |
-| recycle bin | the one of Windows, with its Windows name | Papierkorb |
-| profile | a folder of one Xbox account in MCC | Profil |
-| rating, stars | one to five stars | Bewertung, Sterne |
-| screenshot, large view | pictures of a variant | Screenshot, Großansicht |
-| beyond MCC's limits | more than 50 variants or 12 films in one place | über die MCC-Grenzen hinaus |
+| English | Meaning |
+|---|---|
+| library | WHFM's own collection |
+| archive (verb), archived | copy a file from MCC into the library |
+| install | copy it from the library back into MCC |
+| map variant | a map saved in Forge |
+| base map | the untouched map of the game |
+| game type | a saved set of rules |
+| film | a recorded match |
+| folder | a folder in the library, never one on the disk where that could be mixed up |
+| label | a tag for map variants; several on one variant are possible |
+| list | all map variants with one label |
+| versions, group | several variants of the same map kept together |
+| recycle bin | the one of Windows, with its Windows name |
+| profile | a folder of one Xbox account in MCC |
+| rating, stars | one to five stars |
+| screenshot, large view | pictures of a variant |
+| beyond MCC's limits | more than 50 variants or 12 films in one place |
 
 Every translation is read by two others before it goes out, in the page as well as in the file: a button has to say what happens, and a number has to fit at 0, 1, 2, 5 and 21.

@@ -18,12 +18,6 @@ If Apple says it cannot verify the file, choose **Done** to close the alert and 
 
 Read [Apple’s explanation of macOS alerts](https://support.apple.com/en-us/102445) before deciding whether to continue. Only proceed if you trust the source and have verified the download. If macOS reports malware or a damaged file, stop. Keep the system’s security protections enabled.
 
-### Deutsch
-
-Wenn macOS meldet, dass Apple **start.command** nicht prüfen konnte, kann der Start schon vor dem Terminal scheitern. Mit **Fertig** schließt du die Meldung und behältst die Datei. **In den Papierkorb legen** entfernt den Starter. Prüfe die Herkunft der ZIP und vergleiche ihre SHA-256-Prüfsumme mit der Angabe beim [WHFM-Release](https://github.com/WUSLOMAT/WHFM/releases). Eine passende Prüfsumme bestätigt, dass die ZIP mit der veröffentlichten Datei übereinstimmt. Sie ersetzt Apples Prüfung nicht.
-
-Lies [Apples Hinweise zu dieser Warnung](https://support.apple.com/de-de/102445). Fahre nur fort, wenn du der Quelle vertraust und den Download geprüft hast. Meldet macOS Schadsoftware oder eine beschädigte Datei, brich den Start ab. Lass den Systemschutz eingeschaltet.
-
 ## First start from the shared ZIP
 
 Extract the entire WHFM ZIP into a writable local folder. Keep the files together. The Mac preview uses the same program files as the Windows app and runs in your browser. The included Windows runtime works only on Windows.
