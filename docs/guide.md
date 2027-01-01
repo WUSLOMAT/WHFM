@@ -4,7 +4,7 @@
 
 ## Get a new version
 
-When moving from 0.31.8 or earlier, download 0.31.9 manually. The direct update option is available for future releases from 0.31.9 onward. Windows may display **Unknown publisher** because WHFM.exe is unsigned. Only continue if you have checked the source and trust the download. If you cancel the Windows prompt after the old program has closed, start the previous version from its own folder.
+If you use 0.31.8 or earlier, download the latest application ZIP manually once. The Windows desktop app has offered direct updates since 0.31.9. Only published releases marked as stable appear in the update check. WHFM skips drafts and pre-releases. Windows may display **Unknown publisher** because WHFM.exe is unsigned. Only continue if you have checked the source and trust the download. If you cancel the Windows prompt after the old program has closed, start the previous version from its own folder.
 
 WHFM can check the public [WUSLOMAT/WHFM releases](https://github.com/WUSLOMAT/WHFM/releases) after you opt in. You can change this under **Settings → Updates**. On a successful check WHFM waits a day before checking again while it stays open. If a check fails it retries after an hour. It sends a request for the latest release metadata without sending your library, player IDs or account credentials. GitHub receives the request from your network. The release page opens only when you follow the link.
 
@@ -18,7 +18,11 @@ For a manual update, download the **WHFM** ZIP listed under **Assets** for the s
 
 Extract the full release ZIP into its own folder before opening **WHFM.exe** on Windows. A second launch with the same version, port, mode and settings directory brings the existing window forward. If WebView2 is unavailable, WHFM opens the system browser and shows a small service window. Leave that window open during use.
 
-To keep using the original HTML interface, double-click **start.cmd**. You can open both views of the same library. Save pending edits before switching views. Close WHFM in the window or console that started the service when you are finished. A window that connected to an existing service leaves it running. The desktop window waits for queued screenshots, ratings and immediate settings when closing. Save open edits before leaving. If the service disconnects, choose **Unsaved text** to read and copy pending notes, group names and version names before restarting. You can also copy the text in the current field. The closing dialog lists outstanding save errors together. For screenshots, retry with the same file name and bytes on the same entry to clear that warning. Other failures remain listed, including separate images with the same name. In **Unsaved text**, versions are grouped by library and short IDs distinguish entries with matching titles. The desktop tracks requested downloads while waiting for the browser to take over. If the handoff cannot be confirmed, check your downloads before closing.
+The local service normally runs at `http://127.0.0.1:5179`. Double-click **start.cmd** to use the browser directly. The desktop window and browser share the library and settings. Each has separate browser storage, including unsaved drafts. Save your changes before switching views.
+
+When you finish, close the window that started the service or press **Ctrl+C** in its original console. A window that connected to an existing service leaves it running. The desktop app warns you about unsaved edits and waits for queued screenshots, ratings and quick settings before closing. If it started the service, it also waits for the service to exit.
+
+If the service disconnects, choose **Unsaved text** to read and copy pending notes, group names and version names before restarting. You can also copy the text in the current field. The closing dialog lists outstanding save errors together. For screenshots, retry with the same file name and bytes on the same entry to clear that warning. Other failures remain listed, including separate images with the same name. In **Unsaved text**, versions are grouped by library and short IDs distinguish entries with matching titles. The desktop tracks requested downloads while waiting for the browser to take over. If the handoff cannot be confirmed, check your downloads before closing.
 
 ## Use the library
 
@@ -190,7 +194,7 @@ Both are undocumented caches and may change or be missing; the ID alone then rem
 
 WHFM leaves disputed images out of exports, including folder covers. The preview names the skipped pictures. If WHFM cannot determine which files are safe to share, the preview omits all pictures. Check the list before accepting a download without them. If a picture becomes disputed after the preview, create a fresh preview and check it again.
 
-In **Import / Export → Export**, click a number to open the files for one game and type. Search for a name and use **Select visible** to select all matches. If all matches are selected, the checkbox clears them. An empty search covers the entire group. Other groups keep their selections. To share a folder, open it in **Library**, check the active filters and choose **Select visible → Export**. Keep **Folders** selected to include the folder assignments.
+In **Import / Export → Export**, WHFM selects all archived MCC map variants initially, including those hidden by filters. A header checkbox selects that file type across games. A checkbox in a game’s row applies only to that game. Click a number to open the files for one game and type. Search for a name and use **Select visible** to select all matches. If all matches are selected, the checkbox clears them. An empty search covers the entire group. Other groups keep their selections. To share a folder, open it in **Library**, check the active filters and choose **Select visible → Export**. Keep **Folders** selected to include the folder assignments.
 
 With **Include pictures** selected, use **Picture size** for both data ZIPs and packs.
 
@@ -226,7 +230,7 @@ A folder uses a single picture. For a data ZIP, WHFM can replace a folder pictur
 
 Expand an entry in the export preview to see its folder’s game restrictions, which labels are used as lists, its position in a manual order and its origin’s version name. The summaries for ratings and pictures update after WHFM checks the files. For a partial export, a manual order includes only the selected versions. A single version carries no order. An omitted origin leaves no link. On import, existing groups keep their local order, existing folders keep their allowed games and existing labels keep their list setting. New folders, labels and groups take their settings from the package. Formats 1 and 2 use all games, labels as lists and automatic version order. The preview lists conflicts and identifies missing or damaged originals that can be restored.
 
-MCC-compatible `.mvar` maps and `.bin` game types can be shared even if they came from Project Reclaimer. Playlists, Reclaimer JSON and films known only from Reclaimer are excluded. After importing, your open export selection retains only the previously selected entries that remain available. Your export options stay as chosen.
+WHFM removes a download trailer from an exported copy only after verifying that the result represents the same variant. The original stays in your library. MCC-compatible `.mvar` maps and `.bin` game types can be shared even if they came from Project Reclaimer. Playlists, Reclaimer JSON and films known only from Reclaimer are excluded. After importing, your open export selection retains only the previously selected entries that remain available. Your export options stay as chosen.
 
 WHFM keeps one temporary copy of the ZIP while you review it. The download button shows the actual ZIP size once WHFM has prepared the file. The browser manages space for the saved download. Before uploading, WHFM checks the selected library and available temporary space. The preview shows the total unpacked size and the new files' size. Allow 64 MiB free in addition to the required space on each drive. Each package can contain up to 100,000 folder, label and version assignments combined. Close the preview to cancel a check in progress.
 
@@ -260,11 +264,9 @@ Choose **Online gallery → Load from GitHub** to browse the separate `whfm-gall
 
 For packs, films and larger items, opening the card shows the description, supported games, version and size without downloading a ZIP. If the file details are unavailable, you can still read the catalog information. Choose **Download and preview** to inspect the proposed import. WHFM reuses the checked ZIP for details and import previews in the current gallery session. WHFM keeps up to 32 MiB of these ZIPs in memory. It drops the oldest files first and may download them again if you reopen the card. Changing the gallery session clears the cache. Confirm the preview to add the item to your library.
 
-**Clear filters** with **×** beside the active filters. This resets the search and game while keeping the open gallery category or collection. In Packs and the gallery, use the search field’s own **×** when only the search is active. In the library, MCC files and Project Reclaimer, the filter button resets the other filters as well and keeps your current folder, selection and sort order. Switching to a game with no matching entries can close a folder or clear a Project Reclaimer selection. Clearing the filters won’t restore either.
-
 **Load automatically when opened** is off by default. When enabled, opening a gallery section can fetch the catalog. WHFM saves the preference locally and can reuse a successful catalog for up to five minutes in the same library. After a refresh error, pack catalog change, restart or library switch, WHFM may need to fetch it again sooner. The refresh arrow checks immediately. Leaving the page open, changing filters or searching does not poll the catalog. Turning the option off clears the gallery session.
 
-**Pack updates** are separate. Optional periodic checks under **Settings → Updates** fetch catalog metadata. WHFM compares pack versions locally. If pack checks are on, loading the gallery manually also refreshes this comparison.
+**Pack updates** are separate. Optional periodic checks under **Settings → Updates** fetch catalog metadata. WHFM compares pack versions locally. A pack update needs a matching pack ID and a higher edition number. Downloading an individual map does not subscribe you to updates for the corresponding pack. If pack checks are on, loading the gallery manually also refreshes this comparison.
 
 For publishing, use a dedicated release tagged `whfm-gallery`. Mark it as a pre-release so it cannot replace the latest program release. Put the base map name in the catalog description when it differs from the variant name. The search matches catalog names and descriptions. Attach `catalog.json`, one WHFM ZIP named `<id>.zip` per item and optionally a single WebP preview named `<id>.webp` (up to 480 pixels on the longer side, 256 KiB, no metadata). The catalog is UTF-8 JSON with `format` equal to 1 and an `items` array. Each record requires these fields.
 
@@ -301,6 +303,10 @@ The publisher checks ownership, the destination ID and the WebP digest before pu
 When you include **Labels**, format 6 can carry assignments for maps and game types. Formats 1–5 carry map assignments only. For game types in the online gallery, an optional `gallery-labels.json` associates a catalog ID and ZIP SHA-256 with a label. The preview shows the association before confirmation. Existing labels retain their local list setting. Installing a list still affects maps only. For a known item with no changes, the download dialog indicates that it is already in your library.
 
 Individual downloads use an ordinary WHFM data ZIP with exactly one entry. Each release asset must be under 2 GiB. See [GitHub release limits](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases).
+
+## Clear filters
+
+Choose **×** beside the active filters. This resets the search and game while keeping the open gallery category or collection. In Packs and the gallery, use the search field’s own **×** when only the search is active. In the library, MCC files and Project Reclaimer, the filter button resets the other filters as well and keeps your current folder, selection and sort order. Switching to a game with no matching entries can close a folder or clear a Project Reclaimer selection. Clearing the filters won’t restore either.
 
 ## Data locations
 
@@ -367,7 +373,31 @@ This release covers map variants, game types and films of the games above in MCC
 
 ## Development and checks
 
-Run these commands from the source checkout with the environment set up as described in the [README](../README.md#run-from-source).
+Use Python 3.12 or newer on Windows. Double-click **start.cmd** in the source folder. The first run creates a private environment in `.venv` and downloads the pinned version of Pillow. You can also run the commands yourself.
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m whfm
+```
+
+For a separate library, pass `--state-dir` and a free `--port` to the launcher. Add `--no-browser` to start the service without opening a browser.
+
+```powershell
+.\start.cmd --port 5180 --state-dir "$env:LOCALAPPDATA\WHFM-Example"
+```
+
+A separate settings directory can still point to your usual game folders. Before testing, set both the MCC and Reclaimer sources to folders with synthetic data.
+
+### Build the shared ZIP on Windows
+
+Install the .NET SDK and the .NET Framework 4.8 targeting pack. From the repository root, run `py -3.12 build_windows.py`. The build verifies the pinned Microsoft.Web.WebView2 SDK, compiles the x64 launcher and includes the SDK notices. See [desktop development](../desktop/README.md#development) for the launcher and browser workflows.
+
+The script downloads [Python 3.15.3 for Windows x64](https://www.python.org/downloads/release/python-3153/) and the [Pillow 12.3.0 wheel](https://pypi.org/project/pillow/12.3.0/#files), verifies their SHA-256 checksums and collects the component notices. It stores `start.command` with Unix execute permissions and writes the verified ZIP to `WHFM-Fertig` in your home folder. Use `--output` to select a different directory outside the checkout. The ZIP contains no player data.
+
+### Run the tests
+
+From the repository root, use the environment you set up above.
 
 ```powershell
 .venv\Scripts\python -m unittest discover -s tests -v
