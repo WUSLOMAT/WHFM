@@ -1,6 +1,6 @@
 # Wuslo's Halo File Manager (WHFM)
 
-**0.31.16 · Windows x64 · macOS browser preview** · [What's new](CHANGELOG.md)
+**0.32.0 · Windows x64 · macOS browser preview** · [What's new](CHANGELOG.md)
 
 [Download WHFM](https://github.com/WUSLOMAT/WHFM/releases/latest) · Choose the versioned **WHFM ZIP** under Assets. Extract the whole ZIP into a new folder. On Windows, open **WHFM.exe**.
 
@@ -84,7 +84,17 @@ For a separate library, pass `--state-dir` and a free `--port` to the launcher. 
 
 ## Online gallery
 
-Choose **Online gallery → Load from GitHub** to see available categories and featured items. For individual maps, choose **Map variants → Halo 3 – OG**. For the entire set, choose **Packs**. **Load automatically when opened** is off by default. When you enter a gallery section, WHFM can reuse a successful catalog for up to five minutes. The refresh arrow checks immediately. Choose **Download and preview** to inspect a file before importing it. You can enable pack update notices separately under **Settings → Updates**. A pack update requires a matching pack ID and a newer version. Downloading individual maps alone does not subscribe you to updates for the full pack.
+Choose **Online gallery → Load from GitHub**. Browse **Map variants → Halo 3 – OG** for individual maps or **Packs** for a complete set. Click a card or open it with the keyboard. Its catalog information appears first.
+
+For a map or game type up to 2 MB, WHFM downloads the ZIP when you open the card. It checks the file and displays the available screenshots and details. A match by content opens your existing library entry. A matching name alone is not enough. For a pack, film or larger item, opening the card shows only the catalog information.
+
+Choose **Download and preview** to review an import. WHFM can reuse the verified ZIP from the current gallery session. Confirm the preview to add the item to your library.
+
+**Load automatically when opened** is off by default. WHFM can reuse the catalog for up to five minutes. Use the refresh arrow to check immediately. You can enable pack update notices separately under **Settings → Updates**. A pack update requires a matching pack ID and a newer version. Downloading individual maps does not subscribe you to updates for the full pack.
+
+## Clear filters
+
+Choose **×** when a filter is active. It clears the current search, selected game and other filters while keeping your selection, folder and sort order.
 
 ## Program updates
 

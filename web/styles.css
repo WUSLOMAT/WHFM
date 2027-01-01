@@ -497,6 +497,12 @@ a {
   gap:12px;
   min-width:0
 }
+#clear-pack-filters {
+  flex:none
+}
+#clear-filters {
+  align-self:center
+}
 .game-bar {
   max-width:100%;
   display:flex
@@ -613,11 +619,9 @@ a {
   color:var(--badge-neutral-text);
   border-style:dashed
 }
-#folder-tools:not([hidden]),#list-tools:not([hidden]) {
-  display:flex;
-  flex-wrap:wrap;
-  justify-content:flex-end;
-  gap:10px 20px
+/* Their buttons stand in one row with the others, so that the last of a group leaves no row half empty. */
+#folder-tools:not([hidden]),#list-tools:not([hidden]),#selection-tools:not([hidden]) {
+  display:contents
 }
 .results-info,.results-info > label,#folder-game-options {
   display:flex;
@@ -755,14 +759,6 @@ a {
 }
 .source-path .text-button,.install-row .text-button {
   margin-left:6px
-}
-#folder-tools {
-  display:inline-flex;
-  flex-wrap:wrap;
-  gap:10px 16px
-}
-#folder-tools[hidden] {
-  display:none
 }
 .detail-level {
   display:inline-flex;
@@ -961,12 +957,6 @@ main {
 .results-actions .text-button.danger:hover {
   background:color-mix(in srgb,var(--danger-bg) 82%,var(--danger-text));
   border-color:var(--danger-text)
-}
-#selection-tools:not([hidden]) {
-  display:flex;
-  flex-wrap:wrap;
-  justify-content:flex-end;
-  gap:10px 20px
 }
 /* One button size for the whole page: 40 px high, text 16 px (primary, secondary, danger, square, results line). */
 .button {
@@ -1240,7 +1230,7 @@ select {
   align-items:center;
   justify-content:flex-end;
   flex-wrap:wrap;
-  gap:10px 20px
+  gap:10px
 }
 #creator-status:empty,#transfer-status:empty {
   display:none
@@ -1950,6 +1940,13 @@ button.version-point {
   cursor:pointer;
   border-radius:9px;
   overflow-wrap:anywhere
+}
+@media (max-width:420px) {
+  #version-picture summary {  /* room for the longest word, in Russian and Polish too */
+    grid-template-columns:44px minmax(0,1fr) auto;
+    padding:8px;
+    gap:8px
+  }
 }
 #version-picture summary::-webkit-details-marker {display:none}
 #version-picture summary:hover {background:var(--hover)}
@@ -3000,11 +2997,6 @@ label.setting-row {
   min-height:40px;
   overflow-wrap:anywhere
 }
-#gallery-auto-note {
-  margin:0 0 16px;
-  font-size:15px;
-  line-height:1.45
-}
 #gallery-recommendations {
   font-size:23px;
   margin:30px 0 14px
@@ -3123,6 +3115,13 @@ label.setting-row {
   flex:1;
   min-width:0
 }
+.gallery-card {
+  cursor:pointer
+}
+.gallery-card:has(.gallery-info:focus-visible) {
+  outline:2px solid var(--accent);
+  outline-offset:3px
+}
 .gallery-card .card-body p {
   overflow-wrap:anywhere
 }
@@ -3170,22 +3169,39 @@ label.setting-row {
 .gallery-info:hover span,.gallery-info:focus-visible span {
   color:var(--accent)
 }
-#gallery-info-dialog {
-  width:min(580px,calc(100vw - 32px));
-  padding:24px;
-  max-height:85vh;
-  overflow-wrap:anywhere
+#gallery-info-content {
+  max-height:calc(90dvh - 2px);
+  overflow:auto;
+  overflow-wrap:anywhere;
+  overscroll-behavior:contain
 }
-#gallery-info-title {
-  margin:0 40px 10px 0
+#gallery-info-content .detail-hero {
+  display:flex;
+  align-items:end;
+  min-height:var(--hero-height,300px);
+  height:auto;
+  padding:64px 24px 24px
+}
+#gallery-info-image {
+  position:absolute;
+  inset:0
+}
+#gallery-info-content .hero-caption {
+  position:relative;
+  inset:auto;
+  max-width:100%
+}
+#gallery-info-status:empty,#gallery-info-heading:has(+ p:empty),#gallery-info-description:empty {
+  display:none
 }
 #gallery-info-description {
   white-space:pre-wrap
 }
-#gallery-info-size {
-  border-top:1px solid var(--line);
-  padding-top:12px;
-  margin-bottom:0
+#gallery-info-preview {
+  max-width:100%;
+  white-space:normal;
+  height:auto;
+  padding-block:10px
 }
 @media(max-width:1150px) {
   #pack-type-bar {
@@ -3782,14 +3798,34 @@ dialog[aria-busy=true] .close-dialog {
   }
 }
 #ask-form {
-  padding:30px
+  display:flex;
+  flex-direction:column;
+  padding:clamp(14px,4vw,30px);
+  max-height:calc(92dvh - 2px);
+  overflow:auto;
+  overflow-wrap:anywhere
 }
 #ask-title {
   margin:0 0 14px
 }
 #ask-text {
   white-space:pre-line;
-  margin:0 0 6px
+  margin:0 0 6px;
+  overflow:auto;
+  min-height:2.5em;
+  overscroll-behavior:contain
+}
+.pending-copies .archive-path {
+  margin-top:5px;
+  overflow-wrap:anywhere;
+  user-select:text
+}
+#ask-form .dialog-actions {
+  margin-top:clamp(10px,3vh,30px)
+}
+#ask-form .button {
+  max-width:100%;
+  white-space:normal
 }
 #ask-input {
   width:100%;

@@ -296,13 +296,61 @@ def places_of(metadata, originals, sources):
     return sorted(places)
 
 
-def revision_of(entry, member):
+def revision_of(entry, member, pending=(), mcc=()):
     """What deleting an entry would destroy (versions.stamp); member: its place in a version group. A film archived again has
     its old ID, and an original that is whole again its old hash, so whether it is there and whole counts, too. The rating
     stays out: the page notes it by itself, without a new state."""
-    return versions.stamp([entry["archived_at"], entry["display_name"], entry["creator"], entry["notes"], entry["folder_id"], entry["label_ids"],
-                           [[original[key] for key in ("raw_digest", "relative_path", "there", "present")] for original in entry["originals"]],
-                           sorted(shot["id"] for shot in entry["screenshots"]), member and member["revision"]])
+    fields = [entry["archived_at"], entry["display_name"], entry["creator"], entry["notes"], entry["folder_id"], entry["label_ids"],
+              [[original[key] for key in ("raw_digest", "relative_path", "there", "present")] for original in entry["originals"]],
+              sorted(shot["id"] for shot in entry["screenshots"]), member and member["revision"]]
+    if pending:
+        fields.append(pending)
+        fields.append(sorted(source["id"] for source in mcc))
+    return versions.stamp(fields)
+
+
+def padding_status(path, raw):
+    """Keep missing and unreadable distinct from a positively identified cleanup copy."""
+    from .importing import checked_copy
+    try:
+        facts = path.lstat()
+        if not S_ISREG(facts.st_mode) or facts.st_nlink != 1:
+            raise OSError("not an independent original")
+        identity, actual = checked_copy(path)
+        return identity, "missing" if identity is None else "verified" if actual == raw else "changed"
+    except FileNotFoundError:
+        return None, "missing"
+    except (OSError, RuntimeError):
+        return None, "unreadable"
+
+
+def padding_revisions(root, db):
+    """Check all pending files even if the corresponding clean original is currently unavailable."""
+    from .importing import valid_destination
+    result = {}
+    for key, name, raw, plain in db.execute(
+            "SELECT entry_id, relative_path, candidate, plain FROM padding_checks ORDER BY entry_id, relative_path, candidate"):
+        if not valid_destination(name, raw) or not name.startswith(f"files/{key}/") or not name.endswith((".bin", ".mvar")):
+            continue
+        identity, status = padding_status(root / name, raw)
+        result.setdefault(key, []).append((name, raw, plain, identity, status))
+    return result
+
+
+def pending_paths(root, copies):
+    """Report the spelling on disk, including a Windows filename such as ABC.BIN."""
+    paths = set()
+    for name, _, _, identity, status in copies:
+        if status != "verified":
+            continue
+        try:
+            path = root / name
+            actual = path.resolve(strict=True)
+            if actual == path and file_identity(actual, follow_symlinks=False) == identity:
+                paths.add(str(actual))
+        except (OSError, RuntimeError):
+            continue
+    return sorted(paths)
 
 
 def batch_place(kind, places, target):
@@ -744,9 +792,10 @@ class Library:
 
     def scan(self):
         """Read MCC's and Reclaimer's folders again; returns the state. When that fails as a whole, the page says so and shows
-        what was read before."""
+        what was read before. Previews use read_folders, which changes no file."""
         try:
             self.read_folders()
+            self.clear_known_parts()
         except Exception as error:
             self.scan_warning(error)
         return self.state()
@@ -1063,6 +1112,21 @@ class Library:
         except (OSError, RuntimeError) as error:
             yield {"code": "scan_file", "path": str(root), "detail": str(error)}
 
+    def clear_known_parts(self):
+        """What an interrupted installation left in MCC or Reclaimer goes if the library still has all of it; the rest stays named."""
+        from .importing import PLACED_PART, remove_known_parts
+        warnings = self.scan_result["warnings"]
+        parts = {warning["path"] for warning in warnings if warning["code"] == "unverified_part" and not Path(warning["path"]).is_relative_to(self.archive)}
+        if not parts:
+            return
+        try:
+            with self.db() as db:
+                left = {str(part) for part in remove_known_parts(self.archive, db, map(Path, sorted(parts)), PLACED_PART)}
+        except sqlite3.Error:
+            return  # only named then
+        self.scan_result = {**self.scan_result, "warnings": [warning for warning in warnings if warning["code"] != "unverified_part"
+                                                             or warning["path"] not in parts - left]}
+
     def unlisted_originals(self):
         """Report unregistered originals even beside registered files. Never adopt or delete them here."""
         from .importing import journal_warnings, pending_image_paths, valid_destination
@@ -1123,8 +1187,10 @@ class Library:
                             continue
                         # Preserve the warning for historical film names in known film folders.
                         legacy = folder in film_folders and path.name.lower().endswith((".mov", ".film", ".mov.part", ".film.part"))
+                        # This is only a warning, not permission to remove the listed file.
+                        filename = path.name.lower() if os.name == "nt" else path.name
                         if (not legacy and not valid_destination(path.relative_to(self.archive).as_posix(), path.stem)
-                                and not re.fullmatch(r"[0-9a-f]{64}\.(?:mov|film)\.part", path.name)):
+                                and not re.fullmatch(r"[0-9a-f]{64}\.(?:mvar|bin|mov|film|json)(?:\.part)?", filename)):
                             continue
                         try:
                             # Only the path is reported. Never read a whole movie for this warning.
@@ -1316,7 +1382,7 @@ class Library:
                        (source["path"], entry_id, source["metadata"]["raw_digest"], source["profile"],
                         str(Path(self.config["mcc_root"]).expanduser().resolve())))
 
-    def state(self):
+    def state(self, *, deletion=None, mcc_checks=None):
         image_root = os.fspath(self.archive)
 
         @cache
@@ -1324,13 +1390,18 @@ class Library:
             # Several display sizes share a file. Check it once per response, then recheck on the next refresh.
             return os.path.isfile(os.path.join(image_root, relative))
 
-        def original_status(path, relative):
+        def original_status(path, relative, checks):
             # Also used before the first scan and between scans after a failed import.
             try:
                 facts = os.lstat(path)
-            except OSError:
+            except OSError as error:
+                if checks is not None and path not in checks:
+                    checks[path] = (None, "missing" if isinstance(error, FileNotFoundError) else "unreadable")
                 return False, False
             there = S_ISREG(facts.st_mode)
+            if checks is not None and path not in checks:
+                identity = (facts.st_dev, facts.st_ino, facts.st_size, facts.st_mtime_ns, facts.st_ctime_ns)
+                checks[path] = (identity, "original") if there and facts.st_nlink == 1 else (None, "unreadable")
             return there, there and facts.st_nlink == 1 and relative not in self.damaged and relative not in self.unchecked_originals
 
         # A previous installation can have the same path as a different film today. Reuse the current
@@ -1356,6 +1427,13 @@ class Library:
         entries = []
         saved_variants = {}
         with self.db() as db:
+            pending = padding_revisions(self.archive, db)
+            mcc = {}
+            if pending:
+                for source in self.scan_result["sources"]:
+                    if source["source_kind"] != "reclaimer":
+                        mcc.setdefault(source["metadata"]["digest"], []).append(source)
+            cleanup = set()
             # Every table is read once and sorted by entry; asking per entry took longer and longer with a growing library.
             def by_entry(query):
                 found = {}
@@ -1387,14 +1465,32 @@ class Library:
                         shot["thumbnail_available"] = False
                     if not picture_there(shot["relative_path"]):
                         shot["large_available"] = False
+                checks = deletion.get(entry["id"]) if deletion is not None else None
                 for original in entry["originals"]:
                     path = self.archive / original["relative_path"]
                     # Whether it is still there, and whole as of the last refresh: archiving writes a missing or damaged one again.
-                    there, present = original_status(path, original["relative_path"])
+                    there, present = original_status(path, original["relative_path"], checks)
                     original.update(path=str(path), there=there, present=present,
                                     place=original_place(original["relative_path"]))
                     if present and original["place"] == "mcc" and entry["metadata"].get("kind") in KINDS:
                         saved_variants.setdefault(entry["digest"], set()).add(original["raw_digest"])
+                copies = pending.get(entry["id"], ())
+                entry["pending_paths"] = pending_paths(self.archive, copies)
+                entry["pending_copies"] = len(entry["pending_paths"])
+                if checks is not None:
+                    for name, _, _, identity, status in copies:
+                        path = self.archive / name
+                        if path in checks and checks[path][0] != identity:
+                            raise LibraryError("delete_changed")
+                        if path not in checks or checks[path][1] == "original":
+                            checks[path] = (identity, status)
+                    if copies and mcc_checks is not None:
+                        for source in mcc.get(entry["digest"], ()):
+                            mcc_checks[Path(source["path"])] = source["metadata"]["raw_digest"]
+                plain = next((p[2] for p in copies if p[2] in saved_variants.get(entry["digest"], ())), None)
+                if plain and plain in saved_variants.get(entry["digest"], ()):
+                    entry["archive_cleanup"] = plain
+                    cleanup.add((entry["digest"], plain))
                 entry["places"] = places_of(entry["metadata"], entry["originals"], entry["sources"])
                 entry["folder_id"] = in_folder.get(entry["id"])
                 entry["label_ids"] = [item["label_id"] for item in label_ids.get(entry["id"], [])]
@@ -1431,14 +1527,16 @@ class Library:
             version_groups = versions.groups(db, picture_there)
             members = {member["entry_id"]: member for group in version_groups for member in group["members"]}
             for entry in entries:
-                entry["revision"] = revision_of(entry, members.get(entry["id"]))
+                entry["revision"] = revision_of(entry, members.get(entry["id"]), pending.get(entry["id"]),
+                                                mcc.get(entry["digest"], ()))
             rebuild = len(self.screenshots_to_rebuild(db)[0])
         sources = []
         for source in self.scan_result["sources"]:
             metadata = source["metadata"]
             saved = saved_variants.get(metadata["digest"])
             upgrade = bool(saved and plain_source(source) and metadata["raw_digest"] not in saved)
-            sources.append({**source, "archive_upgrade": upgrade})
+            retry = plain_source(source) and (metadata["digest"], metadata["raw_digest"]) in cleanup
+            sources.append({**source, "archive_upgrade": upgrade, "archive_cleanup": retry})
         return {"service": self.service, "number": next(self.numbers), "archive": str(self.archive), "settings": {**self.config, "profile": self.profile()}, "chosen_profile": self.config["profile"], "first_start": not self.config_file.exists(), "languages": texts.languages(),
                 "entries": entries, "creator_names": creators, "folders": folders, "folder_kinds": GAMES, "labels": labels, "installed_lists": installed_lists, "screenshots_to_rebuild": rebuild,
                 "version_groups": version_groups, "packs": pack_list, "settings_problem": self.settings_problem, "merge_problem": self.merge_problems.get(self.archive, ""),
@@ -1478,7 +1576,7 @@ class Library:
             else:
                 self.check_archive_copy(root, path, identity)
 
-    def held_archive_copy(self, db, entry_id, held, *, required_raw=None):
+    def held_archive_copy(self, db, entry_id, held, required_raw=None):
         """Return the checked path and identity, including earlier downloads of this same variant."""
         for row in db.execute("SELECT relative_path, raw_digest FROM originals WHERE entry_id = ? ORDER BY rowid", (entry_id,)):
             if required_raw is not None and row["raw_digest"] != required_raw:
@@ -1509,6 +1607,34 @@ class Library:
             raise
         self.record_check(root, target.relative_to(root).as_posix(), True)
 
+    def retry_padding(self, entry_id, raw):
+        """Retry only previously recorded candidates, even when the MCC source is gone."""
+        from .importing import checked_copy, valid_destination
+        from .sharing import MAX_ORIGINAL, read_file
+        if self.transfer.snapshot()["running"]:
+            raise LibraryError("transfer_running")
+        if not isinstance(entry_id, str) or not isinstance(raw, str):
+            raise LibraryError("invalid_request")
+        with self.db() as db:
+            row = db.execute("SELECT relative_path FROM originals WHERE entry_id=? AND raw_digest=?", (entry_id, raw)).fetchone()
+            pending = db.execute("SELECT 1 FROM padding_checks WHERE entry_id=? AND plain=?", (entry_id, raw)).fetchone()
+        if not row or not valid_destination(row[0], raw):
+            raise LibraryError("archive_missing")
+        name = row[0]
+        target = self.archive / name
+        if target.parent != self.archive / "files" / entry_id or target.suffix not in (".mvar", ".bin"):
+            raise LibraryError("archive_missing")
+        try:
+            data = read_file(self.archive, name, MAX_ORIGINAL)
+            identity, actual = checked_copy(target)
+            if not identity or actual != raw or hashlib.sha256(data).hexdigest() != raw:
+                raise LibraryError("archive_changed")
+            kept = doubles.retire_padding(self, entry_id, target, identity, data) if pending else []
+            self.confirm_archive_copy(self.archive, target, identity, None)
+        except (OSError, sqlite3.Error, RuntimeError) as error:
+            raise LibraryError("file_access", path=str(target)) from error
+        return {"state": self.scan(), "kept": kept}
+
     def archive_sources(self, source_ids):
         """Store a plain MCC variant when available. Further downloads only add source records.
         Films are copied in the background."""
@@ -1517,8 +1643,17 @@ class Library:
             if source_id not in self.sources:
                 raise LibraryError("source_missing")
         films = [self.sources[source_id] for source_id in source_ids if self.sources[source_id]["metadata"]["kind"] == "film"]
-        if films and self.transfer.snapshot()["running"]:
-            raise LibraryError("transfer_running")
+        transfer = self.transfer.snapshot()
+        if transfer["running"]:
+            if films:
+                raise LibraryError("transfer_running")
+            if transfer["action"] == "install_batch":
+                # The worker may still need a padded copy from its installation plan.
+                planned = {self.sources[key]["metadata"]["digest"] for key in source_ids if plain_source(self.sources[key])}
+                if planned:
+                    with self.db() as db:
+                        if any(db.execute("SELECT 1 FROM entries WHERE digest=?", (digest,)).fetchone() for digest in planned):
+                            raise LibraryError("transfer_running")
         # What was chosen is archived, not what lies there by now: one changed file stops it before anything is stored.
         for source_id in source_ids:
             source = self.sources[source_id]
@@ -1530,8 +1665,25 @@ class Library:
                 if not still_the_same(path, source["metadata"]["raw_digest"]):
                     self.read_folders()
                     raise LibraryError("source_changed")
-        # Process a selected plain source first for each digest. Keep the receipt in the caller's order.
+        # A selected copy may be the only proof of what a missing or damaged file used to contain.
+        # Run the normal repair (including its backup) before considering it for padding cleanup.
         archived = [key for key in source_ids if self.sources[key]["metadata"]["kind"] != "film"]
+        repair = set()
+        upgrades = {self.sources[key]["metadata"]["digest"] for key in archived if plain_source(self.sources[key])}
+        if upgrades:
+            with self.db() as db:
+                for key in archived:
+                    source = self.sources[key]
+                    meta = source["metadata"]
+                    if (meta["digest"] not in upgrades or plain_source(source) or source["source_kind"] == "reclaimer"
+                            or meta.get("unknown_trailer") or meta.get("metadata_status") != "read"):
+                        continue
+                    saved = db.execute("""SELECT o.relative_path, o.raw_digest FROM originals o
+                                          JOIN entries e ON e.id=o.entry_id WHERE e.digest=? AND o.raw_digest=?""",
+                                       (meta["digest"], meta["raw_digest"])).fetchone()
+                    if saved and not self.verified_original(self.archive, saved):
+                        repair.add(key)
+        # Prefer the plain copy within each remaining group. Receipts stay in input order.
         ordered = list(archived)
         first = {}
         for index, key in enumerate(archived):
@@ -1539,6 +1691,8 @@ class Library:
             start = first.setdefault(source["metadata"]["digest"], index)
             if start != index and plain_source(source) and not plain_source(self.sources[ordered[start]]):
                 ordered[start], ordered[index] = ordered[index], ordered[start]
+        if repair:
+            ordered.sort(key=lambda key: key not in repair)
         imported, backups, kept = {}, [], set()
         for source_id in ordered:
             source = dict(self.sources[source_id])
@@ -1569,7 +1723,7 @@ class Library:
                     # Library files: one folder per entry, files/<entry ID>/, because an entry can hold several originals of
                     # the same variant (from before 0.20.0, or when the first one was lost); each original is named after the
                     # SHA-256 of its bytes.
-                    required_raw = metadata["raw_digest"] if plain_source(source) else None
+                    required_raw = metadata["raw_digest"] if plain_source(source) or source_id in repair else None
                     existing = self.held_archive_copy(db, entry_id, held, required_raw=required_raw) if row else None
                     if existing:
                         target, identity = existing
@@ -1628,6 +1782,15 @@ class Library:
                         db.execute("""INSERT INTO originals VALUES (?, ?, ?, ?, ?)
                                       ON CONFLICT(entry_id, raw_digest) DO UPDATE SET relative_path=excluded.relative_path""",
                                    (entry_id, metadata["raw_digest"], relative.as_posix(), path.name, source["file_date"]))
+                    if row and plain_source(source):
+                        # Metadata and outstanding checks survive a stop before the optional cleanup.
+                        previous_meta = json.loads(self.entry(db, entry_id)["metadata"])
+                        previous_meta.update({k: metadata[k] for k in ("raw_digest", "size", "container_size", "trailer_bytes", "unknown_trailer")})
+                        db.execute("UPDATE entries SET metadata=? WHERE id=?", (json.dumps(previous_meta), entry_id))
+                        db.execute("""INSERT OR IGNORE INTO padding_checks
+                                      SELECT entry_id, ?, raw_digest, relative_path FROM originals
+                                      WHERE entry_id=? AND raw_digest!=?""",
+                                   (metadata["raw_digest"], entry_id, metadata["raw_digest"]))
                     self.record_source(db, entry_id, source)
                     if stage:
                         stage.verify_archive()
@@ -1648,9 +1811,9 @@ class Library:
                 # Retry on an explicit repeat too, in case the earlier request stopped between the commits.
                 try:
                     kept.update(doubles.retire_padding(self, entry_id, target, identity, data))
-                except (OSError, sqlite3.Error, RuntimeError) as error:
-                    self.confirm_archive_copy(self.archive, target, identity, stage)
-                    raise LibraryError("file_access", path=str(target.parent)) from error
+                except (OSError, sqlite3.Error, RuntimeError):
+                    # The verified file was saved. Preserve the receipt and continue the batch.
+                    kept.add(str(target.parent))
                 self.confirm_archive_copy(self.archive, target, identity, stage)
             imported[source_id] = entry_id
         if films:
@@ -2166,7 +2329,8 @@ class Library:
         return self.state()
 
     def plan_list(self, label_id, profile, from_id=None):
-        """The preview of installing a list into a profile, or with from_id of switching from that list."""
+        """The preview of installing a list into a profile, or with from_id of switching from that list, without label_id of
+        taking that list out."""
         if self.transfer.snapshot()["running"]:
             raise LibraryError("transfer_running")
         return lists.shown(lists.make_plan(self, label_id, profile, from_id))
@@ -2208,17 +2372,60 @@ class Library:
         """The user confirmed deleting these entries as the page showed them; one that is another by now is not deleted."""
         if not isinstance(revisions, dict):
             raise LibraryError("invalid_request")
+        deletion = {key: {} for key in entry_ids}
         with self.db() as db:
-            originals = [row for entry_id in entry_ids for row in db.execute("SELECT relative_path, raw_digest FROM originals WHERE entry_id = ?", (entry_id,))]
-        for row in originals:  # one that was damaged at the last refresh may have been put back by hand since
-            path = self.archive / row["relative_path"]
-            if row["relative_path"] in self.damaged and path.is_file() and digest_file(path) == row["raw_digest"]:
-                self.damaged.discard(row["relative_path"])
-        now_there = {entry["id"]: entry["revision"] for entry in self.state()["entries"]}
+            for key, checks in deletion.items():
+                for name, raw in db.execute("SELECT relative_path, raw_digest FROM originals WHERE entry_id=?", (key,)):
+                    if name not in self.damaged and name not in self.unchecked_originals:
+                        continue
+                    # Preserve the identity of the bytes actually checked. A later stat alone
+                    # cannot authorize removing an original repaired during another check.
+                    path = self.archive / name
+                    try:
+                        before = file_identity(path, follow_symlinks=False)
+                        if before is None:
+                            checks[path] = (None, "missing")
+                            continue
+                        if path.resolve() != path:
+                            raise OSError("redirected original")
+                        check_published(path, before)
+                    except (OSError, RuntimeError):
+                        checks[path] = (None, "unreadable")
+                        continue
+                    try:
+                        valid = digest_file(path) == raw
+                        check_published(path, before)
+                    except (OSError, RuntimeError) as error:
+                        raise LibraryError("delete_changed") from error
+                    checks[path] = (before, "verified" if valid else "changed")
+                    if valid:
+                        self.damaged.discard(name)
+                        self.unchecked_originals.discard(name)
+        mcc = {}
+        current = self.state(deletion=deletion, mcc_checks=mcc)
+        now_there = {entry["id"]: entry["revision"] for entry in current["entries"]}
         if any(revisions.get(entry_id) != now_there.get(entry_id) or entry_id not in now_there for entry_id in entry_ids):
             raise LibraryError("delete_changed")
+        return deletion, mcc
 
-    def delete_entries(self, entry_ids):
+    def refresh_delete_question(self, entry_ids):
+        """A new confirmation needs current archive and MCC information, even after a failed scan."""
+        try:
+            self.read_folders()
+        except Exception as error:
+            self.scan_warning(error)
+            # A failed scan can leave the entire old snapshot in place. Do not retain
+            # unverified claims about MCC locations for the entries being reconsidered.
+            try:
+                with self.db() as db:
+                    digests = {row["digest"] for key in entry_ids for row in db.execute(
+                        "SELECT digest FROM entries WHERE id=?", (key,))}
+            except (OSError, sqlite3.Error):
+                return  # Keep the original refusal and the scan warning.
+            self.forget_moved([key for key, source in self.sources.items()
+                               if source["source_kind"] != "reclaimer" and source["metadata"]["digest"] in digests])
+
+    def delete_entries(self, entry_ids, *, confirmed=None):
         """Remove entries from the library: archived originals, screenshots, own name, creator, note, folder, labels, rating and
         installation records. Files in MCC stay. Only own files and positively identified pending copies may go."""
         from .importing import checked_copy, deletion_plan, hold_read_only, remove_repairs, verified_part
@@ -2227,11 +2434,11 @@ class Library:
         removed, registered = [], {}
         deleting = dict.fromkeys(entry_ids)
         image_backups = []
-        with deletion_plan(self, deleting) as (db, pending):
+        with deletion_plan(self, deleting, confirmed) as (db, pending):
             self.protect_legacy_targets(db)
             protected_images = self.protected_image_paths(db, pending)
             for entry_id in deleting:
-                originals = dict(db.execute("SELECT relative_path, raw_digest FROM originals WHERE entry_id = ?", (entry_id,)))
+                originals = dict(pending.recovery.deleting_originals[entry_id])
                 registered.update((self.archive / name, raw) for name, raw in originals.items())
                 shots = [row["id"] for row in db.execute("SELECT id FROM screenshots WHERE entry_id = ?", (entry_id,))]
                 paths = set(originals)
@@ -2252,6 +2459,8 @@ class Library:
                     if re.fullmatch(r"files/[0-9a-f-]{32,36}/[0-9a-f]{64}\.(?:mov|film)", relative):
                         for suffix in (".mov.part", ".film.part"):
                             parts[str(PurePosixPath(relative).with_suffix(suffix))] = (relative, raw)
+                for relative in parts:
+                    pending.recovery.remember_file(self.archive / relative)
                 removed.append((entry_id, paths, parts))
         protected = remove_repairs(pending, deleting, registered)
         kept = [str(path) for path in protected]
@@ -2283,6 +2492,9 @@ class Library:
                             identity = file_identity(path)
                             if not identity:
                                 continue
+                            if identity != pending.recovery.deletion_checks.get(path):
+                                kept.append(str(path))
+                                continue
                             with ExitStack() as held:
                                 original = self.archive / reference
                                 hold_read_only(original, held)
@@ -2295,7 +2507,7 @@ class Library:
                             identity, actual = checked_copy(path)
                             if not identity:
                                 continue
-                            if (actual != registered[path] or pending.recovery.deletion_checks.get(path, identity) != identity
+                            if (actual != registered[path] or pending.recovery.deletion_checks.get(path) != identity
                                     or not pending.recovery.remove_original(path, identity, registered[path])):
                                 kept.append(str(path))
                         else:
@@ -2384,6 +2596,9 @@ class Library:
                 pass
             except (OSError, RuntimeError):
                 unchecked.add(str(folder))
+        # Match Windows catalog spellings by Path, but report the name in the directory.
+        known = {Path(name): name for name in confirmed}
+        uncertain = {Path(name): name for name in unchecked}
         # A published original can lack both the catalog row and its import journal.
         for key in deleting:
             if not ENTRY_ID.fullmatch(key):
@@ -2393,16 +2608,18 @@ class Library:
                 if folder.resolve() != folder:
                     continue
                 for path in folder.iterdir():
-                    if re.fullmatch(r"[0-9a-f]{64}\.(?:mvar|bin|mov|film|json)", path.name):
-                        confirmed.add(str(path))
-                        unchecked.discard(str(path))
-                    elif str(path) not in confirmed and str(path) not in unchecked and S_ISREG(path.lstat().st_mode):
+                    if path in known or re.fullmatch(r"[0-9a-f]{64}\.(?:mvar|bin|mov|film|json)", path.name):
+                        known[path] = str(path)
+                        uncertain.pop(path, None)
+                    elif path in uncertain:
+                        uncertain[path] = str(path)
+                    elif S_ISREG(path.lstat().st_mode):
                         other.add(str(path))
             except FileNotFoundError:
                 pass
             except (OSError, RuntimeError):
-                unchecked.add(str(folder))
-        return confirmed, unchecked, other
+                uncertain[folder] = str(folder)
+        return set(known.values()), set(uncertain.values()), other
 
     def after_deletion(self, moved=()):
         """Failure to refresh cannot undo a deletion or hide the paths that remain."""
@@ -2459,7 +2676,7 @@ class Library:
         self.scan_result.pop("names", None)
 
     def reveal_entry(self, entry_id):
-        """Prefer a whole archived original, then a current matching MCC or Reclaimer file."""
+        """Prefer an archived original, then a verified pending copy, then a current game file."""
         with self.db() as db:
             entry = self.entry(db, entry_id)
             rows = db.execute("SELECT * FROM originals WHERE entry_id = ? ORDER BY rowid DESC", (entry_id,)).fetchall()
@@ -2469,6 +2686,13 @@ class Library:
                 if (path.parent == self.archive / "files" / entry_id and path.resolve() == path
                         and self.verified_original(self.archive, row)):
                     return self.reveal(path)
+            except (OSError, RuntimeError, LibraryError):
+                continue
+        with self.db() as db:
+            copies = padding_revisions(self.archive, db).get(entry_id, ())
+        for path in pending_paths(self.archive, copies):
+            try:
+                return self.reveal(path)
             except (OSError, RuntimeError, LibraryError):
                 continue
         sources = (source for source in self.sources.values() if source["metadata"]["digest"] == entry["digest"])
@@ -2689,10 +2913,11 @@ class Library:
         self.record_check(root, name, valid)
         return valid
 
-    def holds(self, db, entry_id, archive=None):
+    def holds(self, db, entry_id, archive=None, required_raw=None):
         """Whether the archive has at least one original of this entry, unchanged by its hash."""
         rows = db.execute("SELECT relative_path, raw_digest FROM originals WHERE entry_id = ? ORDER BY rowid", (entry_id,)).fetchall()
-        return any(self.verified_original(archive or self.archive, row) for row in rows)
+        return any((required_raw is None or row["raw_digest"] == required_raw) and
+                   self.verified_original(archive or self.archive, row) for row in rows)
 
     def original_for(self, db, entry_id, place):
         """The archived original of an entry that goes to this place ("mcc" or "reclaimer"; None: any), or None. Of several with
@@ -3186,10 +3411,13 @@ class Library:
                 if source["metadata"]["kind"] == "film" and not still_the_same(Path(source["path"]), source["metadata"]["raw_digest"]):
                     result.append(source_id)
                     continue
-                if digest not in holds:  # the same content in several places is checked once
+                # The only copy without a trailer is still needed even if a download was archived.
+                required = source["metadata"]["raw_digest"] if plain_source(source) else None
+                key = digest, required
+                if key not in holds:
                     row = db.execute("SELECT id FROM entries WHERE digest = ?", (digest,)).fetchone()
-                    holds[digest] = bool(row) and self.holds(db, row["id"])
-                if not holds[digest]:
+                    holds[key] = bool(row) and self.holds(db, row["id"], None, required)
+                if not holds[key]:
                     result.append(source_id)
         return {"unarchived": result}
 

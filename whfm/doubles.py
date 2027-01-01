@@ -29,6 +29,11 @@ TABLES = """
     CREATE TABLE IF NOT EXISTS library_info (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     -- Merged entries whose own folders still have to be removed; empty once that is done.
     CREATE TABLE IF NOT EXISTS merged_folders (old_id TEXT PRIMARY KEY, kept_id TEXT NOT NULL);
+    -- Written with the clean original. A blocked cleanup can be retried after a restart.
+    CREATE TABLE IF NOT EXISTS padding_checks (
+        entry_id TEXT NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+        plain TEXT NOT NULL, candidate TEXT NOT NULL, relative_path TEXT NOT NULL,
+        PRIMARY KEY(entry_id, plain, candidate));
 """
 PART = re.compile(r".+\.[0-9a-f]{32}\.part")  # what a copy is called until it is complete and checked
 
@@ -44,8 +49,8 @@ def digest_of(path):
 def retire_padding(library, entry_id, target, identity, data):
     """Only after an explicit archive of an intact unpadded variant. Never trim, rewrite or remove a source.
 
-    Commit the catalog first. A crash in between leaves an unregistered copy, reported by the normal scan.
-    If the final check or unlink fails, report the retained path and keep the new original.
+    Keep the saved candidate's path and digest until a checked removal succeeds. An unrelated
+    unlisted file is never a cleanup instruction. Do not lose the saved original on cleanup failure.
     """
     from .importing import checked_copy, hold_read_only, remove_checked, valid_destination
     from .library import plain_variant
@@ -55,11 +60,14 @@ def retire_padding(library, entry_id, target, identity, data):
     root = library.archive
     raw = hashlib.sha256(data).hexdigest()
     if target.parent != root / "files" / entry_id or target.suffix not in (".mvar", ".bin") or target.stem != raw:
-        return []
+        # A nonstandard legacy path is never a candidate for automatic removal.
+        with library.db() as db:
+            db.execute("DELETE FROM padding_checks WHERE entry_id=? AND plain=?", (entry_id, raw))
+        return [str(target)]
     relative = target.relative_to(root).as_posix()
     if not valid_destination(relative, raw):
         return []
-    redundant = []
+    redundant, kept, finished = [], [], []
     with ExitStack() as held:
         hold_read_only(target, held)
         check_published(target, identity)
@@ -78,39 +86,58 @@ def retire_padding(library, entry_id, target, identity, data):
             fresh = inspect_original(data, game, kind)
             if not fresh or fresh["digest"] != row["digest"] or not plain_variant(fresh):
                 return []
-            others = db.execute("SELECT relative_path, raw_digest FROM originals WHERE entry_id=? AND raw_digest!=?",
+            others = db.execute("SELECT relative_path, candidate FROM padding_checks WHERE entry_id=? AND plain=?",
                                 (entry_id, raw)).fetchall()
             for name, old_raw in others:
                 path = root / name
                 if path.parent != target.parent or path.suffix != target.suffix or not valid_destination(name, old_raw):
+                    kept.append(str(path))
+                    finished.append(old_raw)
                     continue
                 try:
                     before, actual = checked_copy(path)
-                    if not before or actual != old_raw or before[2] <= len(data):
+                    if not before:
+                        # The unlink may have finished before the receipt was recorded.
+                        finished.append(old_raw)
+                        continue
+                    if actual != old_raw:
+                        kept.append(str(path))
+                        finished.append(old_raw)
+                        continue
+                    if before[2] <= len(data):
+                        finished.append(old_raw)
                         continue
                     check_published(path, before)
                     with path.open("rb") as stream:
                         if stream.read(len(data)) != data or any(any(chunk) for chunk in iter(lambda: stream.read(65536), b"")):
+                            finished.append(old_raw)
                             continue
                     if checked_copy(path) != (before, old_raw):
+                        kept.append(str(path))
                         continue
                 except (OSError, RuntimeError):
+                    kept.append(str(path))
+                    continue
+                owner = db.execute("SELECT entry_id,raw_digest FROM originals WHERE relative_path=?", (name,)).fetchall()
+                if any(tuple(item) != (entry_id, old_raw) for item in owner):
+                    kept.append(str(path))
                     continue
                 redundant.append((path, before, old_raw))
                 db.execute("DELETE FROM originals WHERE entry_id=? AND raw_digest=? AND relative_path=?", (entry_id, old_raw, name))
                 db.execute("DELETE FROM file_hashes WHERE path=?", (str(path),))
-                if meta.get("raw_digest") == old_raw:
-                    meta.update({key: fresh[key] for key in ("raw_digest", "size", "container_size", "trailer_bytes", "unknown_trailer")})
-                    db.execute("UPDATE entries SET metadata=? WHERE id=?", (json.dumps(meta), entry_id))
             check_published(target, identity)
-        kept = []
         for path, before, old_raw in redundant:
             try:
                 if remove_checked(path, before, old_raw, [(target, identity, raw)]):
+                    finished.append(old_raw)
                     continue
             except (OSError, RuntimeError):
                 pass
             kept.append(str(path))
+        if finished:
+            with library.db() as db:
+                db.executemany("DELETE FROM padding_checks WHERE entry_id=? AND plain=? AND candidate=?",
+                               [(entry_id, raw, key) for key in finished])
         return kept
 
 

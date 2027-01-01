@@ -10,7 +10,7 @@ import tempfile
 import threading
 import time
 import uuid
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 from zipfile import ZipFile, ZipInfo
 
 from . import __version__, gallery, importing, package, sharing, updates
@@ -669,7 +669,8 @@ class Handler(BaseHTTPRequestHandler):
     def send_zip(self, stream, filename, size):
         self.send_response(200)
         self.send_header("Content-Type", "application/zip")
-        self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+        name = f'filename="{filename}"' if filename.isascii() else f"filename=\"WHFM.zip\"; filename*=UTF-8''{quote(filename)}"
+        self.send_header("Content-Disposition", "attachment; " + name)
         self.send_header("Content-Length", str(size))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
@@ -913,9 +914,14 @@ class Handler(BaseHTTPRequestHandler):
                     privacy_hold.cancel(hold_privacy=True, operation_id=operation)
                 elif url.path == "/api/creators/cancel":
                     self.server.library.creator_scan.cancel(operation_id=operation)
-            if url.path in ("/api/gallery/list", "/api/gallery/preview"):
+            if url.path in ("/api/gallery/list", "/api/gallery/preview", "/api/gallery/detail"):
                 if body.get("archive") != str(self.server.library.archive):
                     raise LibraryError("library_changed")
+                if url.path == "/api/gallery/detail":
+                    result = self.server.gallery.detail(body["id"], body["sha256"], body.get("gallery_session"))
+                    if body["archive"] != str(self.server.library.archive):
+                        raise LibraryError("library_changed")
+                    return self.respond(result)
                 if url.path == "/api/gallery/list":
                     automatic = body.get("automatic", False)
                     connect = body.get("connect", False)
@@ -1017,6 +1023,8 @@ class Handler(BaseHTTPRequestHandler):
                     result = packs.remove(library, body.get("id"), body.get("version"))
                 elif route == "/api/archive":
                     result = library.archive_sources(body["source_ids"])
+                elif route == "/api/archive/cleanup":
+                    result = library.retry_padding(body["entry_id"], body["plain"])
                 elif route == "/api/entry/rating":
                     if not isinstance(body.get("archived_at"), str):
                         raise LibraryError("invalid_request")
@@ -1096,8 +1104,13 @@ class Handler(BaseHTTPRequestHandler):
                     library.check_roots(body, "mcc")
                     result = library.apply_list(body["label_id"], body["profile"], body.get("from_id"), body["token"])
                 elif route == "/api/entry/delete":
-                    library.check_shown(body["entry_ids"], body["revisions"])
-                    result = library.delete_entries(body["entry_ids"])
+                    try:
+                        confirmed = library.check_shown(body["entry_ids"], body["revisions"])
+                        result = library.delete_entries(body["entry_ids"], confirmed=confirmed)
+                    except LibraryError as error:
+                        if error.code == "delete_changed":
+                            library.refresh_delete_question(body["entry_ids"])
+                        raise
                 elif route == "/api/reveal":
                     if "entry_id" in body:
                         result = library.reveal_entry(body["entry_id"])

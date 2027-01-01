@@ -56,7 +56,6 @@ function renderUpdates() {
   checkbox.indeterminate = pendingPreferences.get(false)?.phase === "unknown";
   for (const control of [checkbox, $("#updates-offline"), $("#updates-enable")]) control.disabled = wantedUpdateChoice !== undefined;
   const release = configured && preference === true ? updateState.release : null;
-  const status = preference === true ? updateState.status : "offline";
   notice.hidden = !release;
   const message = release ? t("updates_available", {version: release.version}) : "";
   const messageNode = $("#update-message");
@@ -76,7 +75,7 @@ function renderUpdates() {
   $("#update-size").textContent = available ? packageSize(size) : "";
   const statusNode = $("#update-status");
   const statusText = pending ? t(pending.phase === "unknown" ? "update_unconfirmed" : "updates_status_waiting")
-    : configured ? message || t(`updates_status_${status}`) : "";
+    : configured && preference === true ? message || t(`updates_status_${updateState.status}`) : "";
   if (statusNode.textContent !== statusText) statusNode.textContent = statusText;
 }
 

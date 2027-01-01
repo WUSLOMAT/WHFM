@@ -1,3 +1,3 @@
 """Wuslo's Halo File Manager."""
 
-__version__ = "0.31.16"
+__version__ = "0.32.0"

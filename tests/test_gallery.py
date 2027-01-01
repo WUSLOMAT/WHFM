@@ -1,5 +1,6 @@
 """Gallery and import use a private library, a loopback service and in-memory release assets."""
 
+from base64 import b64decode
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import errno
@@ -85,6 +86,154 @@ class GalleryTest(unittest.TestCase):
             request.data = json.dumps({"archive":str(self.library.archive), **values}).encode()
         with urlopen(request, timeout=5) as response:
             return json.load(response)
+
+    def detail_request(self):
+        catalog = self.request("gallery/list", connect=True)
+        return {"gallery_session":catalog["session"], "id":"castle", "sha256":self.map["sha256"]}
+
+    def publish_variant(self, data, kind="map", game="Halo3", pictures=()):
+        source = self.root / "author" / "LocalFiles" / "author" / game / ("Map" if kind == "map" else "GameType")
+        source.mkdir(parents=True)
+        (source / ("example.mvar" if kind == "map" else "example.bin")).write_bytes(data)
+        creator = Library(self.root / "publisher")
+        self.addCleanup(creator.close)
+        creator.save_settings({"mcc_root":str(self.root / "author"), "never_lookup":True})
+        key, = creator.archive_sources(list(creator.sources))["entry_ids"]
+        for i, picture in enumerate(pictures):
+            creator.add_screenshot(key, f"shot{i}.png", picture)
+        package = sharing.prepare(creator, selection=[key])
+        try:
+            package.file.seek(0)
+            raw = package.file.read()
+        finally:
+            package.close()
+        self.assets["castle.zip"] = raw
+        self.map.update(kind=kind, games=[game], size=len(raw), sha256=hashlib.sha256(raw).hexdigest())
+
+    def test_gallery_detail_reads_only_original_and_verified_pictures_and_reuses_zip(self):
+        data = fixtures.sample("Fort", description="The original", author="Creator", map_id=300)
+        self.publish_variant(data, pictures=[fixtures.picture((160, 80)), fixtures.picture((100, 200))])
+        values = self.detail_request()
+        with patch.object(tempfile, "TemporaryFile", side_effect=AssertionError("no temporary file for details")):
+            details = self.request("gallery/detail", **values)
+            self.assertEqual(self.request("gallery/detail", **values), details)
+        self.assertEqual([gallery.package.picture(b64decode(p)) for p in details["pictures"]], [(160, 80), (100, 200)])
+        meta = details["metadata"]
+        self.assertEqual((meta["name"], meta["description"], meta["map_id"], meta["author_field"], meta["size"]),
+                         ("Fort", "The original", 300, "Creator", len(data)))
+        self.assertTrue(meta["map"]["key"].startswith("map.Halo3."))
+        self.assertEqual(meta["digest"], sharing.inspect_original(data, "Halo3", "map")["digest"])
+        self.assertIsNone(self.server.pending_import)
+        self.assertFalse(self.library.state()["entries"])
+        preview = self.request("gallery/preview", session="preview", **values)
+        self.request("gallery/detail", **values)
+        self.assertEqual(self.requested, ["catalog.json", "castle.zip"])
+        self.assertEqual(self.request("import/apply", id=preview["id"])["entries"][0]["digest"], meta["digest"])
+
+    def test_gallery_detail_for_game_types_and_session_change(self):
+        self.publish_variant(fixtures.sample_game("HaloReach", "gametype", name="Slayer", category=1),
+                             "gametype", "HaloReach")
+        values = self.detail_request()
+        self.assertEqual(self.request("gallery/detail", **values)["metadata"]["name"], "Slayer")
+        self.assertEqual(self.detail_request(), values)
+        self.request("gallery/detail", **values)
+        self.assertEqual(self.requested.count("castle.zip"), 1)
+        self.map["name"] = "New edition"
+        changed = self.detail_request()
+        for stale in (None, "", values["gallery_session"]):
+            with self.assertRaises(HTTPError):
+                self.request("gallery/detail", **dict(values, gallery_session=stale))
+        self.request("gallery/detail", **changed)
+        self.assertEqual(self.requested.count("castle.zip"), 2)
+        self.request("settings", archive_root=str(self.root / "another"))
+        self.assertFalse(self.server.gallery.zips)
+        with self.assertRaises(HTTPError):
+            self.request("gallery/detail", **changed)
+
+    def test_gallery_detail_needs_small_single_variant_and_current_session(self):
+        self.assertTrue(gallery.small_variant(dict(self.map, size=2 * 1024 * 1024)))
+        for changes in ({"kind":"film"}, {"kind":"pack"}, {"size":gallery.MAX_DETAIL + 1}):
+            self.catalog = [dict(self.map, **changes)]
+            with self.assertRaises(HTTPError):
+                self.request("gallery/detail", **self.detail_request())
+        self.catalog = [self.map]
+        values = self.detail_request()
+        for changes in ({"gallery_session":None}, {"sha256":"0" * 64}, {"id":"absent"}, {"archive":"other"}):
+            with self.assertRaises(HTTPError):
+                self.request("gallery/detail", **dict(values, **changes))
+        self.assertEqual(set(self.requested), {"catalog.json"})
+        data = self.assets["castle.zip"]
+        self.assets["castle.zip"] = data[:-1] + bytes([data[-1] ^ 1])
+        with self.assertRaises(HTTPError):
+            self.request("gallery/detail", **values)
+        self.assertFalse(self.server.gallery.zips)
+        self.assets["castle.zip"] = data
+        self.map["kind"] = "gametype"
+        with self.assertRaises(HTTPError):
+            self.request("gallery/detail", **self.detail_request())
+        self.assertIsNone(self.server.pending_import)
+
+    def test_gallery_detail_stops_on_revocation_and_does_not_restore_cached_bytes(self):
+        self.request("settings", gallery_on_open=True)
+        values = self.detail_request()
+        started, release = threading.Event(), threading.Event()
+
+        @contextmanager
+        def delayed(*args):
+            with self.asset(*args) as stream:
+                started.set()
+                release.wait(5)
+                yield stream
+
+        with patch.object(gallery, "asset", side_effect=delayed), ThreadPoolExecutor(1) as pool:
+            details = pool.submit(self.request, "gallery/detail", **values)
+            try:
+                self.assertTrue(started.wait(3))
+                self.request("settings", gallery_on_open=False)
+            finally:
+                release.set()
+            with self.assertRaises(HTTPError) as caught:
+                details.result()
+            self.assertEqual(json.load(caught.exception)["error"], "gallery_changed")
+        self.assertFalse(self.server.gallery.zips)
+        self.assertIsNone(self.server.pending_import)
+
+    def test_gallery_detail_checks_picture_bytes_before_returning_anything(self):
+        self.publish_variant(fixtures.sample("Castle"), pictures=[fixtures.PNG])
+        values = self.detail_request()
+        with patch.object(gallery.package, "MAX_DETAIL_PICTURES", 1), self.assertRaises(HTTPError) as caught:
+            self.request("gallery/detail", **values)
+        self.assertEqual(json.load(caught.exception)["error"], "share_size")
+        with patch.object(gallery.package, "picture", side_effect=ValueError()), self.assertRaises(HTTPError) as caught:
+            self.request("gallery/detail", **values)
+        self.assertEqual(json.load(caught.exception)["error"], "import_invalid")
+        self.assertFalse(self.library.state()["entries"])
+        self.assertIsNone(self.server.pending_import)
+
+    def test_gallery_detail_and_concurrent_preview_share_a_bounded_cache(self):
+        self.catalog.append(dict(self.map, id="other"))
+        self.assets["other.zip"] = self.assets["castle.zip"]
+        values = self.detail_request()
+        started, release = threading.Event(), threading.Event()
+
+        @contextmanager
+        def delayed(*args):
+            with self.asset(*args) as stream:
+                started.set()
+                release.wait(5)
+                yield stream
+
+        with patch.object(gallery, "ZIP_CACHE", self.map["size"]), ThreadPoolExecutor(2) as pool:
+            with patch.object(gallery, "asset", side_effect=delayed):
+                details = pool.submit(self.request, "gallery/detail", **values)
+                self.assertTrue(started.wait(3))
+                preview = pool.submit(self.request, "gallery/preview", session="check", **values)
+                release.set()
+                details.result()
+                self.request("import/discard", id=preview.result()["id"])
+            self.request("gallery/detail", **dict(values, id="other"))
+            self.request("gallery/detail", **values)
+        self.assertEqual(self.requested, ["catalog.json", "castle.zip", "other.zip", "castle.zip"])
 
     def test_visit_and_download_need_separate_actions_and_preview_before_apply(self):
         self.assertFalse(self.request("gallery/status")["preference"])
@@ -628,6 +777,17 @@ class GalleryTest(unittest.TestCase):
             page.focus("#pack-search")
             page.keyboard.press("Tab")
             self.assertTrue(page.evaluate("document.activeElement.id === 'pack-game'"))
+            self.assertTrue(page.is_hidden("#clear-pack-filters"))
+            page.select_option("#pack-game", "HaloReach")
+            self.assertTrue(page.is_visible("#clear-pack-filters"))
+            page.fill("#pack-search", "absent")
+            page.keyboard.press("Tab")
+            page.keyboard.press("Tab")
+            self.assertTrue(page.evaluate("document.activeElement.id === 'clear-pack-filters'"))
+            page.keyboard.press("Enter")
+            self.assertTrue(page.evaluate("document.activeElement.id === 'pack-search'"))
+            self.assertTrue(page.is_hidden("#clear-pack-filters"))
+            self.assertEqual(page.locator(".gallery-card").count(), 11)
             page.set_viewport_size({"width":1600,"height":920})
             self.assertTrue(page.is_hidden("#pack-type-bar"))
             self.assertEqual(page.get_attribute('[data-gallery-kind="map"]', "aria-current"), "page")
@@ -645,9 +805,46 @@ class GalleryTest(unittest.TestCase):
             self.assertTrue(page.locator(".gallery-card .card-meta span").evaluate_all(
                 "els => els.length===2 && els.every(el => el.scrollWidth <= el.clientWidth + 1 && getComputedStyle(el).overflow !== 'hidden')"))
             page.fill("#pack-search", "absent")
+            self.assertTrue(page.is_hidden("#clear-pack-filters"))
             self.assertTrue(page.is_visible("#pack-status"))
             self.assertTrue(page.is_hidden("#pack-results"))
             self.assertEqual(self.requested, ["catalog.json"])
+            browser.close()
+
+    @unittest.skipUnless(os.environ.get("WHFM_BROWSER_TESTS") == "1", "enable headless browser checks")
+    def test_gallery_retry_filter_counts_and_reachable_details_after_failure(self):
+        from playwright.sync_api import sync_playwright
+        from whfm.library import LibraryError
+        self.map["description"] = ("Long text " * 56).strip()
+        with sync_playwright() as pw:
+            edge = Path(os.environ.get("WHFM_TEST_BROWSER", r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"))
+            browser = pw.chromium.launch(headless=True, **({"executable_path":str(edge)} if edge.is_file() else {}))
+            page = browser.new_page(viewport={"width":680,"height":450})
+            page.set_default_timeout(6500)
+            page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(self.url + "/") else route.abort())
+            page.goto(self.url)
+            page.click('[data-pack-view="gallery"]')
+            self.assertFalse(self.requested)
+            with patch.object(gallery, "fetch_catalog", side_effect=LibraryError("gallery_unavailable")):
+                page.click("#gallery-connect")
+                page.wait_for_function("!!galleryError && !galleryBusy")
+            page.click("#refresh-button")
+            page.click('[data-gallery-category="map"]')
+            page.click("[data-gallery-info]")
+            page.wait_for_selector("#gallery-info-fields")
+            close = page.locator("#gallery-info-dialog .close-dialog")
+            before = close.bounding_box()
+            page.eval_on_selector("#gallery-info-content", "el => el.scrollTop = el.scrollHeight")
+            self.assertGreater(page.eval_on_selector("#gallery-info-content", "el => el.scrollTop"), 0)
+            self.assertEqual(close.bounding_box(), before)
+            close.click()
+            with patch.object(gallery, "fetch_catalog", side_effect=LibraryError("gallery_unavailable")):
+                page.click("#refresh-button")
+                page.wait_for_function("!!galleryError && !galleryBusy")
+            self.assertTrue(page.is_visible("#pack-results"))
+            page.fill("#pack-search", "no matches")
+            self.assertTrue(page.evaluate("['empty_search_title', galleryError].every(key => document.querySelector('#pack-status').textContent.includes(t(key)))"))
+            self.assertEqual(self.requested, ["catalog.json", "castle.zip"])
             browser.close()
 
     @unittest.skipUnless(os.environ.get("WHFM_BROWSER_TESTS") == "1", "enable headless browser checks")
@@ -683,6 +880,104 @@ class GalleryTest(unittest.TestCase):
             self.assertNotIn("castle.zip", self.requested)
             page.click(tile)
             page.wait_for_selector('[data-gallery-item="castle"]')
+            browser.close()
+
+    @unittest.skipUnless(os.environ.get("WHFM_BROWSER_TESTS") == "1", "enable headless browser checks")
+    def test_gallery_detail_card_pictures_and_exact_library_match(self):
+        from playwright.sync_api import sync_playwright
+        # A different original with the same title is already in the library.
+        self.library.archive_sources(list(self.library.sources))
+        data = fixtures.sample("Castle", description="<b>Original</b>", author="Builder", xuid=0, map_id=470)
+        self.publish_variant(data, pictures=[fixtures.picture((160, 80)), fixtures.picture((100, 200))])
+        self.library.save_settings({"detail":5, "show_ratings":True})
+        with sync_playwright() as pw:
+            edge = Path(os.environ.get("WHFM_TEST_BROWSER", r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"))
+            browser = pw.chromium.launch(headless=True, **({"executable_path":str(edge)} if edge.is_file() else {}))
+            page = browser.new_page(viewport={"width":320, "height":640})
+            page.set_default_timeout(8000)
+            page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(self.url + "/") else route.abort())
+            page.goto(self.url)
+            page.click('[data-pack-view="gallery"]')
+            page.click("#gallery-connect")
+            page.click('[data-gallery-category="map"]')
+            page.click(".gallery-card .card-visual")
+            page.wait_for_selector("#gallery-info-fields")
+            self.assertTrue(page.is_hidden("#detail-dialog"))
+            self.assertTrue(page.inner_text("#gallery-info-type").startswith("HALO 3"))
+            self.assertEqual(page.inner_text("#gallery-info-heading"), "Description")
+            self.assertIn("<b>Original</b>", page.text_content("#gallery-info-description"))
+            self.assertFalse(page.locator("#gallery-info-description b").count())
+            self.assertIn("Builder", page.inner_text("#gallery-info-fields"))
+            self.assertIn("470", page.inner_text("#gallery-info-fields"))
+            self.assertIn("Original file size", page.inner_text("#gallery-info-fields"))
+            self.assertTrue(page.eval_on_selector("#gallery-info-content", "el => el.scrollWidth <= el.clientWidth"))
+            self.assertEqual(page.locator("#gallery-info-pictures .shot-open").count(), 2)
+            page.locator("#gallery-info-pictures .shot-open").last.click()
+            page.wait_for_function("document.querySelector('#lightbox-image').naturalHeight === 200")
+            self.assertEqual(page.inner_text("#lightbox-caption"), "Castle")
+            self.assertEqual(page.inner_text("#lightbox-counter"), "2 / 2")
+            page.keyboard.press("ArrowLeft")
+            page.wait_for_function("document.querySelector('#lightbox-image').naturalHeight === 80")
+            page.keyboard.press("Escape")
+            self.assertEqual(len(self.library.state()["entries"]), 1)
+            self.assertIsNone(self.server.pending_import)
+            for level in (1, 3):
+                page.keyboard.press("Escape")
+                page.evaluate("level => setDetail(level)", level)
+                page.click(".gallery-card .card-visual")
+                page.wait_for_selector("#gallery-info-fields")
+                self.assertNotIn("470", page.inner_text("#gallery-info-fields"))
+                self.assertNotIn("Original file size", page.inner_text("#gallery-info-fields"))
+                self.assertIn("KB", page.inner_text("#gallery-info-preview"))
+            page.click("#gallery-info-preview")
+            page.click("#import-apply")
+            page.click("#import-close")
+            page.click('[data-gallery-kind="map"]')
+            page.focus(".gallery-info")
+            page.keyboard.press("Space")
+            page.wait_for_selector("#detail-dialog #edit-labels")
+            self.assertTrue(page.is_hidden("#gallery-info-dialog"))
+            self.assertTrue(page.is_visible("#detail-dialog #install-button"))
+            self.assertEqual(page.evaluate("currentItem().metadata.map_id"), 470)
+            self.assertEqual(self.requested, ["catalog.json", "castle.zip"])
+            browser.close()
+
+    @unittest.skipUnless(os.environ.get("WHFM_BROWSER_TESTS") == "1", "enable headless browser checks")
+    def test_gallery_detail_late_reply_and_failed_download_keep_current_card(self):
+        from playwright.sync_api import sync_playwright
+        self.catalog.append(dict(self.map, id="large", name="Large", size=gallery.MAX_DETAIL + 1))
+        self.library.archive_sources(list(self.library.sources))
+        with sync_playwright() as pw:
+            edge = Path(os.environ.get("WHFM_TEST_BROWSER", r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"))
+            browser = pw.chromium.launch(headless=True, **({"executable_path":str(edge)} if edge.is_file() else {}))
+            page = browser.new_page()
+            page.set_default_timeout(8000)
+            held = []
+            page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(self.url + "/") else route.abort())
+            page.route("**/api/gallery/detail", lambda route: held.append(route))
+            page.goto(self.url)
+            page.click('[data-pack-view="gallery"]')
+            page.click("#gallery-connect")
+            page.click('[data-gallery-category="map"]')
+            with page.expect_request("**/api/gallery/detail"):
+                page.evaluate("() => { window.firstDetail = showGalleryInfo('castle'); }")
+            self.assertEqual(page.inner_text("#gallery-info-title"), "Castle")
+            page.keyboard.press("Escape")
+            page.click('[data-gallery-info="large"]')
+            held[0].continue_()
+            page.evaluate("window.firstDetail")
+            self.assertEqual(page.inner_text("#gallery-info-title"), "Large")
+            self.assertTrue(page.is_hidden("#gallery-info-fields"))
+            self.assertTrue(page.is_hidden("#detail-dialog"))
+            self.assertEqual(len(held), 1)
+            page.keyboard.press("Escape")
+            page.unroute("**/api/gallery/detail")
+            page.route("**/api/gallery/detail", lambda route: route.abort())
+            page.click('[data-gallery-info="castle"]')
+            page.wait_for_selector("#gallery-info-status.notice")
+            self.assertEqual(page.inner_text("#gallery-info-description"), "Friday")
+            self.assertTrue(page.is_visible("#gallery-info-preview"))
+            self.assertIsNone(self.server.pending_import)
             browser.close()
 
     @unittest.skipUnless(os.environ.get("WHFM_BROWSER_TESTS") == "1", "enable headless browser checks")

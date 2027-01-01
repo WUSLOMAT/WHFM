@@ -192,7 +192,8 @@ function fullness(target, kind, gameId = "Halo3") {
 }
 function gameLabel(id) { return GAME_LABELS[id] || id; }
 function loadGame() { try { return localStorage.getItem("whfm-game") || "all"; } catch { return "all"; } }
-function setGame(next) { game = next; try { localStorage.setItem("whfm-game", next); } catch {} render(); }
+function rememberGame(next) { game = next; try { localStorage.setItem("whfm-game", next); } catch {} }
+function setGame(next) { rememberGame(next); render(); }
 function labelsOf(entry) { return (entry?.label_ids || []).length ? state.labels.filter(label => entry.label_ids.includes(label.id)) : []; }
 // A label can describe either type. Its list actions always refer to the MCC maps only.
 function canBeLabeled(item) { return Boolean(item.entry) && ["map","gametype"].includes(kindOf(item.metadata)) && !reclaimerOnly(item.entry); }
@@ -433,11 +434,11 @@ function picture(shot, sizes, slot, fallback, attributes) {
 // An error that still stands there is not replaced: what comes after it goes below, and it stays at least as long as it
 // would have alone. Nor does an error take away what was done just before it. Each message is kept whole, a list of files too; of the others only the last few.
 let toasts = [];
-function toast(message, error = false, ms = error ? 9500 : 4500) {
+function toast(message, error = false, ms = error ? 9500 : 4500, scope = "") {
   clearTimeout(toastTimer);
   const el = $("#toast"), now = performance.now();
   if (el.hidden || !error && !toasts.some(one => one.error)) toasts = [];
-  toasts = [...toasts.filter(one => one.message !== message), {message, error, until: now + ms}];
+  toasts = [...toasts.filter(one => one.message !== message), {message, error, scope, until: now + ms}];
   const others = toasts.filter(one => !one.error).slice(-4);
   toasts = toasts.filter(one => one.error || others.includes(one));
   ms = Math.max(...toasts.map(one => one.until)) - now;
@@ -482,6 +483,7 @@ function ask(text, {ok = t("ok"), danger = false, title = "", input} = {}) {
     });
     openWindow(dialog);
     (input === undefined ? $("#ask-cancel") : field).focus();  // Enter must not confirm a deletion or a warning by accident
+    $("#ask-text").scrollTop = 0;
   });
 }
 // Pictures are added while other things are saved, so an answer can arrive after a newer one. The service numbers its states
@@ -503,6 +505,10 @@ function take(next) {
   for (const [key, change] of changes) if (change.service !== next.service || change.number <= next.number) changes.delete(key);
   applyChanges();
   forgetDrafts();
+  if (!state.scan_failed && archiving.size) {
+    const confirmed = [...archiving].filter(([, p]) => p.receipt === state.archive).map(([id]) => id);
+    if (confirmed.length) settleArchived(confirmed);
+  }
 }
 // Whether the folders were read to the end. Some that cannot be read then are named; refreshing does not help with them.
 function readToTheEnd() { return !state.scan_failed || state.unreadable_folders?.length > 0; }
@@ -546,7 +552,7 @@ async function readAgain(result) {
     }
   } catch { /* It says so below. */ }
   if (archive !== state.archive) return;
-  settleArchived();
+  if (read) settleArchived(result.archived_sources || []);
   render();
   if (detailKey && $("#detail-dialog").open) renderDetail();
   if (!read) toast(t("state_outdated"), true);
@@ -614,7 +620,8 @@ async function api(path, body, refreshing = false, signal) {
     // What the page showed is no longer so: it shows what is there now, and the next click counts for that.
     if (["source_missing", "source_changed", "file_changed", "delete_changed", "edit_changed", "install_changed", "batch_location_changed", "not_list", "pack_changed"].includes(error.code) && path !== "state") {
       const shown = state.entries;
-      take(["file_changed", "source_changed", "source_missing"].includes(error.code) ? await api("scan", {}) : await api("state"));  // a changed file shows only when it is read again
+      // The service already refreshed the sources before rejecting a stale entry deletion.
+      take(["file_changed", "source_changed", "source_missing"].includes(error.code) ? await api("scan", {}) : await api("state"));
       if (error.code === "delete_changed" && body.entry_ids?.length > 1) {
         const current = new Map(state.entries.map(entry => [entry.id, entry.revision]));
         const changed = shown.find(entry => Object.hasOwn(body.revisions, entry.id) && current.get(entry.id) !== body.revisions[entry.id]);
@@ -1081,7 +1088,7 @@ function render() {
   pen.font = getComputedStyle(statusSelect).font;
   const words = $$(".filters select").filter(select => !select.hidden).map(select => pen.measureText(select.options[0].text).width);
   $(".filters").style.setProperty("--words", Math.ceil(Math.max(0, ...words)) + "px");
-  const showFolders = folderView && !openFolder && !query && !labeled;
+  const showFolders = folderView && !openFolder && !acrossFolders;
   const filterFolders = minimumRating > 0 || [sourceFilter, statusFilter, imageFilter, modeFilter, mapFilter, creatorFilter].some(value => value !== "all");
   const folderMatches = new Map();
   folderLabels = !folderView || acrossFolders;
@@ -1098,7 +1105,8 @@ function render() {
     const sources = item.sources.length ? item.sources : item.entry?.sources || [];
     const present = statusFilter !== "all" && (view === "library" ? mccSources(item).length > 0 : installed(item));
     return (!labeled || item.entry?.label_ids.includes(labelFilter)) && (sourceFilter === "all" || sources.some(s => s.source_kind === sourceFilter)) &&
-      (statusFilter === "all" || statusFilter === "installed" && present || statusFilter === "missing" && !present || statusFilter === "archived" && isArchived(item) || statusFilter === "new" && !isArchived(item)) &&
+      (statusFilter === "all" || statusFilter === "installed" && present || statusFilter === "missing" && !present ||
+       statusFilter === "archived" && archivedInView(item) || statusFilter === "new" && !archivedInView(item)) &&
       (modeFilter === "all" || isGametype(item.metadata) && String(modeOf(item.metadata)) === modeFilter) &&
       (mapFilter === "all" || cardMap(item.metadata) === mapFilter) && (creatorFilter === "all" || creatorInfo(item).name === creatorFilter);
   };
@@ -1187,14 +1195,16 @@ function render() {
     });
   });
   $("#empty").hidden = visible.length > 0 || folders.length > 0;
-  const reason = query || imageFilter !== "all" || sourceFilter !== "all" || statusFilter !== "all" || modeFilter !== "all" || mapFilter !== "all" || creatorFilter !== "all" || labeled || minimumRating ? "search" : openFolder ? "folder" : view === "library" ? "library" : "sources";
+  const filtered = query || (games.length > 1 && activeGame !== "all") || labeled || filterFolders;
+  $("#clear-filters").hidden = !filtered;
+  const reason = filtered ? "search" : openFolder ? "folder" : view === "library" ? "library" : "sources";
   $("#empty-title").textContent = t(reason === "folder" ? "empty_folder_title" : `empty_${reason}_title`);
   const emptyText = reason === "sources" ? t("empty_sources_description") : "";
   $("#empty-description").textContent = emptyText;
   $("#empty-description").hidden = !emptyText;
   $("#empty-action").textContent = t(reason === "search" ? "clear_filters" : reason === "folder" ? "back" : reason === "library" ? "discover" : "settings");
   $("#empty-import").hidden = reason !== "library";
-  $("#empty-action").onclick = reason === "search" ? clearFilters : reason === "folder" ? () => openFolderView(null) : reason === "library" ? () => changeView("discover", kind) : openSettings;
+  $("#empty-action").onclick = reason === "search" ? resetFileFilters : reason === "folder" ? () => openFolderView(null) : reason === "library" ? () => changeView("discover", kind) : openSettings;
   const messages = [];
   if (state.warnings.some(w => w.code === "mcc_missing")) messages.push(escapeHTML(t("error_mcc_missing")));
   if (state.merge_problem) messages.push(escapeHTML(t("merge_problem", {reason: state.merge_problem})));
@@ -1279,7 +1289,7 @@ function card(item, {sample = false} = {}) {
   const hue = state.settings.tile_colors === "uniform" ? 100 : parseInt(item.metadata.digest.slice(0, 2), 16) % 100 + 60;
   const rated = state.settings.show_ratings && item.entry?.rating;
   const body = `<div class="card-visual" style="--hue:${hue}">${shot ? picture(shot, ["480", "960"], "(max-width: 760px) calc(100vw - 40px), 360px", "480", 'alt="" loading="lazy" decoding="async"') : ""}
-        <div class="card-badges">${status}${reclaimerBadge}${originView() && (sample ? item.entry : isArchived(item)) && !hidden.has("archived") ? `<span class="badge neutral">${escapeHTML(t("archived"))}</span>` : ""}${entryFolder && !hidden.has("folder") ? `<span class="badge folder">${FOLDER_ICON}${escapeHTML(entryFolder.name)}</span>` : ""}${sample || hidden.has("labels") || !shown(2) ? "" : labelBadges(item.entry, 2)}</div>
+        <div class="card-badges">${status}${reclaimerBadge}${originView() && (sample ? item.entry : isArchived(item)) && !hidden.has("archived") ? `<span class="badge neutral">${escapeHTML(t(!sample && archiveScope(item).some(s => s.archive_upgrade) ? "archive_plain" : !sample && archiveScope(item).some(s => s.archive_cleanup) ? "archive_cleanup" : "archived"))}</span>` : ""}${entryFolder && !hidden.has("folder") ? `<span class="badge folder">${FOLDER_ICON}${escapeHTML(entryFolder.name)}</span>` : ""}${sample || hidden.has("labels") || !shown(2) ? "" : labelBadges(item.entry, 2)}</div>
         ${rated ? `<span class="card-rating" title="${escapeHTML(ratingText(rated))}">${stars(rated)}</span>` : ""}
       </div><div class="card-body"><div class="card-kind-line">${typeLine}${size ? `<span class="card-size">${escapeHTML(size)}</span>` : ""}</div>${placeHTML("a", "card-map")}<h3>${escapeHTML(shownTitle(item))}</h3>${description ? `<p>${escapeHTML(description)}</p>` : ""}${footer ? `<div class="card-meta${twoDates ? " two-dates" : ""}">${footer}</div>` : ""}</div>`;
   if (sample) return `<article class="card card-sample-card" data-kind="${kind}"><div class="card-sample-open">${body}</div></article>`;
@@ -1346,20 +1356,28 @@ function forgetRatingFilters() {
 // A label filters the library. Only lists offer the actions for MCC. The tick shows what was clicked until that is saved.
 const pendingLists = new Map();
 function renderLabelFilter() {
-  const select = $("#label-filter"), options = JSON.stringify([lang, state.labels]), wanted = restoring["label-filter"] ?? select.value;
+  const select = $("#label-filter"), options = JSON.stringify([lang, kind, state.labels]), wanted = restoring["label-filter"] ?? select.value;
+  const count = label => kind === "map" ? label.map_count : kind === "gametype" ? label.count - label.map_count : label.count;
   if (select.dataset.options !== options) {
-    select.innerHTML = `<option value="all">${escapeHTML(t("all_labels"))}</option>` + state.labels.map(label => `<option value="${label.id}">${escapeHTML(`${label.name} (${label.count})`)}</option>`).join("");
+    select.innerHTML = `<option value="all">${escapeHTML(t("all_labels"))}</option>` + state.labels.map(label => `<option value="${label.id}">${escapeHTML(`${label.name} (${count(label)})`)}</option>`).join("");
     select.dataset.options = options;
   }
   select.hidden = view !== "library" || !["all", "map", "gametype"].includes(kind) || !shown(2) || !state.labels.length;
   const chosen = select.hidden ? null : state.labels.find(label => label.id === wanted);
   select.value = chosen ? wanted : "all";
   $("#list-tools").hidden = !chosen;
-  $("#label-as-list").closest("label").hidden = !chosen;
+  $("#label-as-list").closest("label").hidden = kind === "gametype" || !chosen?.map_count && !chosen?.as_list;  // only maps go into MCC as a list
   $("#label-as-list").checked = Boolean((pendingLists.get(chosen?.id) || chosen)?.as_list);
   $("#list-install").hidden = kind === "gametype" || !state.profiles.length || !chosen?.map_count || !chosen.as_list;
   $("#list-switch").hidden = $("#list-install").hidden || !state.labels.some(other => other.as_list && other.map_count && other.id !== chosen.id);
+  $("#list-remove").hidden = kind === "gametype" || !chosen?.as_list || !listProfiles(chosen).length;
   return select.value;
+}
+// The profiles in which something of a list lies, as the last reading found it.
+function listProfiles(label) {
+  const maps = new Set(state.entries.filter(entry => entry.metadata.kind === "map" && entry.label_ids.includes(label.id)).map(entry => entry.digest));
+  const found = new Set(state.sources.filter(source => source.source_kind === "local" && maps.has(source.metadata.digest)).map(source => source.profile));
+  return state.profiles.filter(profile => found.has(profile));
 }
 // An entry's labels as badges; on a card two at most and how many more there are.
 function labelIcon(label) {
@@ -1398,6 +1416,11 @@ function restoreFilters() {
   });
   render();
   restoring = {};
+}
+function resetFileFilters() {
+  rememberGame("all");
+  clearFilters();
+  $("#search").focus();
 }
 function clearFilters() {
   $("#search").value = "";
@@ -1442,12 +1465,26 @@ async function deleteFolder() {
 const toldFolders = new Set();
 async function deleteEntries(ids) {
   const archive = state.archive, revisions = Object.fromEntries(state.entries.filter(entry => ids.includes(entry.id)).map(entry => [entry.id, entry.revision]));
-  const {title: name, hidden} = namedTargets(items("library").filter(item => ids.includes(item.entry.id)));
-  if (!ids.length || !await ask([ids.length === 1 ? t("delete_confirm") : t("delete_confirm_many", {count: ids.length}), hidden].filter(Boolean).join("\n\n"),
+  const targets = items("library").filter(item => ids.includes(item.entry.id));
+  const {title: name, hidden} = namedTargets(targets);
+  const pending = targets.filter(item => item.entry.pending_copies > 0)
+    .sort((a, b) => Number(Boolean(mccSources(a).length)) - Number(Boolean(mccSources(b).length)));
+  const warning = pending.length ? [
+    t("delete_pending_copies"),
+    ...pending.map(item => [title(item), gameLabel(item.metadata.game || "Halo3"),
+      t(!state.scan_failed && mccSources(item).length ? "in_mcc" : state.scan_failed ? "unknown" : "not_in_mcc")].join(" · ") +
+      (isArchived(item) ? "" : "\n" + t("archive_pending_only"))),
+    t("archive_pending_copies", {count: pending.reduce((total, item) => total + item.entry.pending_copies, 0)})
+  ].join("\n") : "";
+  const mcc = !state.scan_failed && targets.some(item => mccSources(item).length) ? t("delete_existing_mcc") : "";
+  if (!ids.length || !await ask([warning, ids.length === 1 ? t("delete_confirm") : t("delete_confirm_many", {count: ids.length}), mcc, hidden].filter(Boolean).join("\n\n"),
     {ok: t("delete_from_library"), danger: true, title: name})) return;
   if (!await confirmManyDeletes(ids.length)) return;
-  const result = await action(() => api("entry/delete", {archive, entry_ids: ids, revisions}));
+  const scope = JSON.stringify(["entry/delete", archive, [...ids].sort()]);
+  const result = await action(() => api("entry/delete", {archive, entry_ids: ids, revisions}), null,
+    (message, error) => toast(message, true, 9500, error.code === "delete_changed" ? scope : ""));
   if (!result) return;
+  toasts = toasts.filter(one => one.scope !== scope);
   selection.clear();
   render();
   const {kept = []} = result, unchecked = (result.unchecked || []).filter(path => !toldFolders.has(path));
@@ -1470,13 +1507,21 @@ function revealNav() {
   if (box.left < frame.left || box.right > frame.right) nav.scrollLeft += box.left - frame.left - 12;
 }
 function isArchived(item) { return (item.entry?.originals || []).some(original => original.present); }
+function archiveScope(item) {
+  const source = $("#source-filter").value;
+  return view !== "discover" || source === "all" ? item.sources : item.sources.filter(s => s.source_kind === source);
+}
+function archivedInView(item) {
+  return isArchived(item) && (view !== "discover" || !archiveScope(item).some(s => s.archive_upgrade));
+}
 function toArchiveSources(item) {
-  return isArchived(item) ? item.sources.filter(source => source.archive_upgrade) : item.sources;
+  const sources = archiveScope(item);
+  return isArchived(item) ? sources.filter(source => source.archive_upgrade || source.archive_cleanup) : sources;
 }
 // The MCC files of an archived variant, only those of the chosen source when the source filter is set.
 function archivedSources(item) {
-  const source = $("#source-filter").value;
-  return isArchived(item) ? mccSources(item).filter(file => source === "all" || file.source_kind === source) : [];
+  if (!isArchived(item) || $("#status-filter").value === "new") return [];
+  return archiveScope(item).filter(file => file.source_kind !== "reclaimer" && !file.archive_upgrade);
 }
 async function deleteArchived() {
   const files = visible.flatMap(archivedSources);
@@ -1490,18 +1535,34 @@ async function deleteArchived() {
 const archiving = new Map();
 function settleArchived(done = []) {
   const there = new Set(state.entries.filter(entry => entry.originals.some(original => original.present)).flatMap(entry => [`entry:${entry.id}`, `source:${entry.digest}`]));
-  for (const [id, {key, upgrade}] of archiving) {
+  for (const [id, {key, upgrade, entryId}] of archiving) {
     if (!done.includes(id) && (upgrade || !there.has(key))) continue;
-    selection.delete(key);
+    if (!entryId || !state.entries.some(entry => entry.id === entryId && entry.archive_cleanup)) selection.delete(key);
     archiving.delete(id);
   }
 }
-async function archiveSelected() {
-  const chosen = items().filter(item => selection.has(item.key)).flatMap(item => toArchiveSources(item).map(source =>
-    [source.id, {key: item.key, upgrade: source.archive_upgrade}]));
+async function archiveSelected(only = null) {
+  const selected = only ? [only] : items().filter(item => selection.has(item.key));
+  const chosen = selected.flatMap(item => toArchiveSources(item).map(source =>
+    [source.id, {key: item.key, upgrade: source.archive_upgrade || source.archive_cleanup, film: isFilm(source.metadata),
+      entryId: item.entry?.id}]));
   if (!chosen.length) return;
-  chosen.forEach(([id, pending]) => archiving.set(id, pending));
-  const result = await fileAction(() => api("archive", {source_ids: chosen.map(([id]) => id)}), "archived_done");
+  for (const [id, pending] of chosen) if (selection.has(pending.key)) archiving.set(id, pending);
+  const result = await fileAction(() => api("archive", {source_ids: chosen.map(([id]) => id)}), "archived_done", undefined,
+    selected.filter(item => item.entry?.archive_cleanup).map(item => item.entry.id));
+  if (result && result.state === null) {
+    // A brand new entry cannot have an older padded copy to clean up. Its receipt is final.
+    // For upgrades, retain the receipt until a fresh inventory tells us whether cleanup is still due.
+    const ready = [];
+    for (const id of result.archived_sources || []) {
+      const pending = archiving.get(id);
+      if (pending?.entryId) pending.receipt = state.archive;
+      else ready.push(id);
+    }
+    settleArchived(ready);
+    render();
+    return;
+  }
   if (result) settleArchived(result.archived_sources);
   else chosen.forEach(([id]) => archiving.delete(id));
   render();
@@ -1761,7 +1822,8 @@ function openDetail(key) {
 function renderDetail() {
   const item = currentItem();
   if (!item) { $("#detail-dialog").close(); return; }
-  const entry = item.entry, meta = item.metadata, shot = entry?.screenshots.find(largestImage), creator = creatorInfo(item);
+  const primary = !packView && view !== "library" ? archiveScope(item)[0] : null;
+  const entry = item.entry, meta = primary?.metadata || item.metadata, shot = entry?.screenshots.find(largestImage), creator = creatorInfo(item);
   // A re-render after an upload or save must not discard details the user is still typing.
   const previous = $("#edit-form"), focused = document.activeElement;
   const sameEntry = entry && $("#detail-dialog").open && previous?.dataset.draft === detailDraftKey(entry);
@@ -1778,7 +1840,8 @@ function renderDetail() {
       target === "temporary" ? source.source_kind === "temporary" : source.source_kind === "local" && source.profile === target));
   const preferred = targets.includes(chosen) ? chosen : targets.includes(state.settings.profile) ? state.settings.profile : targets[0];
   // Not in the library yet, or its original is damaged or gone while MCC still has the file: archiving comes first.
-  const toArchive = toArchiveSources(item).length > 0, upgrade = toArchive && isArchived(item);
+  const retry = (view === "library" || archiveScope(item).some(s => s.archive_cleanup)) ? entry?.archive_cleanup : null;
+  const toArchive = Boolean(retry) || toArchiveSources(item).length > 0, upgrade = toArchive && isArchived(item);
   const installGroup = !entry ? "" : !isArchived(item) ?
     `<p class="notice original-status">${escapeHTML(t(entry.originals.some(o => o.there) ? "original_unverified" : "error_archive_missing"))}</p>`
     : isFilm(meta) ? filmInstallButtons(item, home)
@@ -1808,8 +1871,8 @@ function renderDetail() {
   const metadataHTML = `<dl class="metadata">${fieldsHTML(fields.filter(([, , key]) => !dateKeys.has(key)))}</dl>` +
     (dates.length ? `<dl class="metadata metadata-dates">${fieldsHTML(dates)}</dl>` : "");
   // Show file (from level 2): in the library the service chooses the archived original, under MCC files it is the file in MCC.
-  const shownFile = item.sources.length && view !== "library" && !packView ? {path: item.sources[0].path}
-    : item.sources.length || entry?.originals.some(one => one.there) ? {entry_id: entry.id} : null;
+  const shownFile = !packView && view !== "library" ? (primary ? {path: primary.path} : null)
+    : item.sources.length || entry?.pending_copies || entry?.originals.some(one => one.there) ? {entry_id: entry.id} : null;
   // A playlist has no description: its card line (games, vote time) is in the fields and the games below.
   const description = isPlaylist(meta) ? "" : descriptionOf(meta) || (shown(5) ? t("no_description") : "");
   const where = (group, name) => { const place = namePlace(group, name);
@@ -1819,7 +1882,9 @@ function renderDetail() {
       `<tr><td>${where("maps", game.map)}</td><td>${where("games", game.game)}</td></tr>`).join("")}</tbody></table></section>` : "";
   const players = isFilm(meta) && meta.players?.length && shown(2) ? `<section class="detail-section"><div class="section-heading"><h3>${escapeHTML(t("players"))} <span class="muted">(${meta.players.length})</span></h3></div><p class="players">${meta.players.map(escapeHTML).join(" · ")}</p></section>` : "";
   $("#detail-content").innerHTML = `<div class="detail-hero">${shot ? heroPicture(shot) : ""}<div class="hero-caption"><span class="eyebrow">${escapeHTML(kindLine(meta, false, state.settings.card_type_labels?.[kindOf(meta)] !== false))}</span><h2>${escapeHTML(shownTitle(item))}</h2>${original}</div></div>
-    <div class="detail-main">${entry && item.sources.length ? `<p class="install-status">${escapeHTML(t("installed_in", {places: mccPlaces(item.sources)}))}</p>` : ""}<div class="detail-actions">${!toArchive || upgrade ? installGroup : ""}${toArchive ? `<button id="archive-one" class="button ${upgrade ? "secondary" : "primary"}">${escapeHTML(t(upgrade ? "archive_plain" : isFilm(meta) ? "archive_film" : isPlaylist(meta) ? "archive_playlist" : "archive_one"))}</button>` : ""}${shownFile && shown(2) ? `<button id="show-file" type="button" class="button secondary">${FILE_ICON}${escapeHTML(t("show_file"))}</button>` : ""}${entry && shown(2) ? `<label class="folder-select" title="${escapeHTML(t("folder"))}">${FOLDER_ICON}<select id="entry-folder" aria-label="${escapeHTML(t("folder"))}"><option value="">${escapeHTML(t("no_folder"))}</option>${state.folders.filter(f => f.id === entry.folder_id || (f.kind === kindOf(meta) && acceptsGame(f, meta.game))).map(entryFolder => `<option value="${entryFolder.id}" ${entryFolder.id === entry.folder_id ? "selected" : ""}>${escapeHTML(entryFolder.name)}</option>`).join("")}</select></label>` : ""}</div>${item.sources.length || entry ? `<div class="detail-actions delete-actions">${mccSources(item).length ? `<button id="mcc-delete" type="button" class="button danger">${escapeHTML(t("delete_from_mcc"))}</button>` : ""}${reclaimerSources(item).length ? `<button id="reclaimer-delete" type="button" class="button danger">${escapeHTML(t("delete_from_reclaimer"))}</button>` : ""}${entry ? `<button id="delete-entry" type="button" class="button danger">${escapeHTML(t("delete_from_library"))}</button>` : ""}</div>` : ""}
+    <div class="detail-main">${entry && item.sources.length ? `<p class="install-status">${escapeHTML(t("installed_in", {places: mccPlaces(item.sources)}))}</p>` : ""}<div class="detail-actions">${!toArchive || upgrade ? installGroup : ""}${toArchive ? `<button id="archive-one" class="button ${upgrade ? "secondary" : "primary"}">${escapeHTML(t(retry ? "archive_cleanup" : upgrade ? "archive_plain" : isFilm(meta) ? "archive_film" : isPlaylist(meta) ? "archive_playlist" : "archive_one"))}</button>` : ""}${shownFile && shown(2) ? `<button id="show-file" type="button" class="button secondary">${FILE_ICON}${escapeHTML(t("show_file"))}</button>` : ""}${entry && shown(2) ? `<label class="folder-select" title="${escapeHTML(t("folder"))}">${FOLDER_ICON}<select id="entry-folder" aria-label="${escapeHTML(t("folder"))}"><option value="">${escapeHTML(t("no_folder"))}</option>${state.folders.filter(f => f.id === entry.folder_id || (f.kind === kindOf(meta) && acceptsGame(f, meta.game))).map(entryFolder => `<option value="${entryFolder.id}" ${entryFolder.id === entry.folder_id ? "selected" : ""}>${escapeHTML(entryFolder.name)}</option>`).join("")}</select></label>` : ""}</div>${item.sources.length || entry ? `<div class="detail-actions delete-actions">${mccSources(item).length ? `<button id="mcc-delete" type="button" class="button danger">${escapeHTML(t("delete_from_mcc"))}</button>` : ""}${reclaimerSources(item).length ? `<button id="reclaimer-delete" type="button" class="button danger">${escapeHTML(t("delete_from_reclaimer"))}</button>` : ""}${entry ? `<button id="delete-entry" type="button" class="button danger">${escapeHTML(t("delete_from_library"))}</button>` : ""}</div>` : ""}
+    ${entry?.pending_copies ? `<div class="notice pending-copies">${escapeHTML(t("archive_pending_copies", {count:entry.pending_copies}))}
+      ${(entry.pending_paths || []).map(path => `<div class="archive-path"><bdi>${escapeHTML(path)}</bdi></div>`).join("")}</div>` : ""}
     ${versionDetails(entry)}
     ${entry && state.settings.show_ratings ? ratingControls() : ""}
     ${canBeLabeled(item) && shown(2) ? `<div class="label-row"><button id="edit-labels" type="button" class="button secondary small">${escapeHTML(t("labels"))}</button>${labelBadges(entry)}</div>` : ""}
@@ -1833,7 +1898,14 @@ function renderDetail() {
   if ($("#show-file")) $("#show-file").onclick = () => revealFile(shownFile);
   if ($("#mcc-delete")) $("#mcc-delete").onclick = () => deleteFromMcc(mccSources(item));
   if ($("#reclaimer-delete")) $("#reclaimer-delete").onclick = () => deleteFromMcc(reclaimerSources(item));
-  if ($("#archive-one")) $("#archive-one").onclick = () => fileAction(() => api("archive", {source_ids: toArchiveSources(item).map(source => source.id)}), "archived_done");
+  if ($("#archive-one")) $("#archive-one").onclick = async () => {
+    if (!retry) return archiveSelected(item);
+    const result = await fileAction(() => api("archive/cleanup", {entry_id: entry.id, plain: retry}), "archived_done", undefined, [entry.id]);
+    if (result && !state.entries.some(e => e.id === entry.id && e.archive_cleanup)) {
+      selection.delete(item.key);
+      render();
+    }
+  };
   if (!entry) return;
   $$("#install-button, #install-other").forEach(button => {
     button.onclick = () => installEntry(entry, meta, $("#install-target")?.value || button.dataset.target);
@@ -1846,7 +1918,7 @@ function renderDetail() {
   bindDetails($("#edit-form"), entry, kept);
   $("#add-screenshots").onclick = () => $("#image-input").click();
   $("#image-input").onchange = event => { queueImages(entry, [...event.target.files]); event.target.value = ""; };
-  $$(".shot-open").forEach(button => button.onclick = () => openLightbox(entry.screenshots, entry.screenshots.findIndex(s => s.id === button.dataset.shot)));
+  $$("#detail-content .shot-open").forEach(button => button.onclick = () => openLightbox(entry.screenshots, entry.screenshots.findIndex(s => s.id === button.dataset.shot)));
   $$(".shot-remove").forEach(button => button.onclick = () => action(() => api("screenshot/remove", {entry_id: entry.id, shot_id: button.dataset.shot}), "image_removed"));
   // Screenshots are ordered by dragging or with the arrows (shown on hover or focus); the first one is the title picture.
   const order = entry.screenshots.map(s => s.id);
@@ -1951,12 +2023,12 @@ function showLightboxImage() {
     $("#lightbox-error").hidden = false;
     lightboxErrorTimer = setTimeout(() => { $("#lightbox-error").hidden = true; }, 4000);
   };
-  next.src = imageURL(shot, largestImage(shot) || "gr");
+  next.src = shot.galleryImage || imageURL(shot, largestImage(shot) || "gr");
   // Neighbors load in advance so stepping through does not wait for the next image.
   if (several) [1, -1].forEach(step => {
     const neighbor = shots[(index + step + shots.length) % shots.length];
     const size = largestImage(neighbor);
-    if (size) new Image().src = imageURL(neighbor, size);
+    if (size) new Image().src = neighbor.galleryImage || imageURL(neighbor, size);
   });
 }
 function stepLightbox(step) {
@@ -2374,16 +2446,31 @@ function doneToast(key) {
 }
 // Films are archived and copied back in the background. The copy this call started is recognized by its
 // id; it may already have ended, also with an error, when the answer arrives.
-function archiveReport({kept = [], repair_backups: backups = []}) {
+function archiveReport({kept = [], repair_backups: backups = [], entry_ids = []}, retries = []) {
   const lines = [];
   if (kept.length) lines.push(t("delete_other_files"), ...kept);
   if (backups.length) lines.push(t("repair_backups"), ...backups);
-  if (lines.length) toast(lines.join("\n"), true, 15000);
+  if (lines.length) {
+    // Never hide a backup notice or a warning for an unrelated retained file.
+    const entries = state.entries.filter(e => (entry_ids.includes(e.id) || retries.includes(e.id)) && e.archive_cleanup);
+    const paths = new Set(entries.flatMap(e => e.pending_paths || []));
+    const scope = !backups.length && kept.length && kept.every(path => paths.has(path))
+      ? JSON.stringify(["cleanup", state.archive, entries.map(e => e.id)]) : "";
+    toast(lines.join("\n"), true, 15000, scope);
+  }
 }
-async function fileAction(operation, success, failed) {
+async function fileAction(operation, success, failed, retries = []) {
   const before = state.transfer?.id;
   const result = await action(operation, null, failed);
   if (!result) return;
+  if (retries.length && result.state && !result.kept?.length) {
+    const resolved = new Set(state.entries.filter(e => retries.includes(e.id) && !e.archive_cleanup).map(e => e.id));
+    toasts = toasts.filter(one => {
+      if (!one.scope) return true;
+      const [type, archive, ids] = JSON.parse(one.scope);
+      return type !== "cleanup" || state.archive !== archive || !ids.every(id => resolved.has(id));
+    });
+  }
   const transfer = (result.state || result).transfer || {};
   if (!transfer.id || transfer.id === before) doneToast(success);
   else {
@@ -2393,7 +2480,7 @@ async function fileAction(operation, success, failed) {
     }
     watchTransfer(transfer);
   }
-  if (success === "archived_done") archiveReport(result);
+  if (success === "archived_done") archiveReport(result, retries);
   return result;
 }
 function showTransferStatus() {
@@ -2443,7 +2530,9 @@ async function transferFinished(completed) {
   try { take(await (kind === "restore" ? api("scan", {}) : api("state"))); } catch {}
   if (kind === "archive") {
     settleArchived(completed.archived_sources);
-    if (!state.transfer?.running) archiving.clear();
+    if (!state.transfer?.running) {
+      for (const [id, pending] of archiving) if (pending.film) archiving.delete(id);
+    }
   }
   render();
   if (detailKey && $("#detail-dialog").open) renderDetail();
@@ -2724,6 +2813,7 @@ function openLabelEditor(label) {
   editingLabel = label;
   form.elements.name.value = label.name;
   form.elements.as_list.checked = label.as_list;
+  form.elements.as_list.closest("label").hidden = !label.map_count && !label.as_list && !labeledEntries.some(entry => entry.metadata.kind === "map");
   formError(form);
   openWindow($("#label-edit-dialog"));
   form.elements.name.select();
@@ -2745,9 +2835,19 @@ async function editSharedLabel(remove) {
   }
   if (!dialog.open || editingLabel !== label || labelArchive !== state.archive) return;
   const result = await action(() => whileSaving(form, () => api(remove ? "label/delete" : "label/edit", request)),
-    remove ? "label_deleted" : "labels_saved", message => formFailed(form, message));
+    remove ? "label_deleted" : "labels_saved", message => {
+      // Another window changed it: show it as it is now, so that the next click counts.
+      const now = state.labels.find(other => other.id === label.id);
+      if (now && dialog.open && editingLabel === label && now.revision !== label.revision) openLabelEditor(now);
+      if ($("#label-dialog").open) labelChoices(true);
+      formFailed(form, message);
+    });
   if (!result || !dialog.open || labelArchive !== state.archive || editingLabel !== label) return;
   dialog.close();
+  if (!$("#label-dialog").open) {  // opened for the chosen label of the library
+    if (remove) $("#label-filter").focus();
+    return;
+  }
   const byID = new Map(state.entries.map(entry => [entry.id, entry]));
   labeledEntries = labeledEntries.map(entry => byID.get(entry.id) || entry);
   labelChoices(true);
@@ -2767,8 +2867,9 @@ function openLabelDialog(chosen) {
   fields.as_list.checked = false;
   fields.as_list.closest("label").hidden = true;
   fields.name.oninput = () => {
-    fields.as_list.closest("label").hidden = !fields.name.value.trim();
-    if (!fields.name.value.trim()) fields.as_list.checked = false;
+    const hidden = !fields.name.value.trim() || !labeledEntries.some(entry => entry.metadata.kind === "map");
+    fields.as_list.closest("label").hidden = hidden;
+    if (hidden) fields.as_list.checked = false;
   };
   formError($("#label-form"));
   openWindow($("#label-dialog"));
@@ -2785,26 +2886,29 @@ async function saveLabels(event) {
   if (await action(() => whileSaving(form, () => api("label/assign", request)), "labels_saved", message => formError(form, message))) $("#label-dialog").close();
 }
 function chosenLabel() { return state.labels.find(label => label.id === $("#label-filter").value); }
-async function renameLabel() {
-  const archive = state.archive, label = chosenLabel(), name = label && await ask("", {title: t("label_rename"), ok: t("save"), input: label.name});
-  if (name && name.trim() && name !== label.name) action(() => api("label/edit", {archive, label_id: label.id, name, previous: label.name}), "labels_saved");
-}
-async function deleteLabel() {
-  const archive = state.archive, label = chosenLabel();
-  if (label && await ask(t("label_delete_confirm", {name: label.name}), {ok: t("label_delete"), danger: true})) action(() => api("label/delete", {archive, label_id: label.id, revision: label.revision}), "label_deleted");
+// The chosen label's own window: name, list setting and deleting. It is the one the assignment window opens, too.
+function editChosenLabel() {
+  const label = chosenLabel();
+  if (!label) return;
+  labeledEntries = [];
+  labelArchive = state.archive;
+  openLabelEditor(label);
 }
 // Installing a list into a profile, or switching to it from another one. The window always shows what would happen now, by
 // name; the button does exactly that, and when something changed meanwhile, the new preview comes first.
 // It belongs to the MCC folder it opened with; when that is another one by now, it closes.
-let listWindow = {label: null, switching: false, plan: null, request: 0, mcc_root: ""};
-function openListDialog(switching) {
+let listWindow = {label: null, switching: false, removing: false, plan: null, request: 0, mcc_root: ""};
+function openListDialog(switching, removing = false) {
   const label = chosenLabel(), form = $("#list-form"), fields = form.elements;
-  if (!label?.as_list || !state.profiles.length) return;
-  listWindow = {label, switching, plan: null, request: listWindow.request + 1, mcc_root: state.settings.mcc_root};
+  const profiles = removing && label ? listProfiles(label) : state.profiles;
+  if (!label?.as_list || !profiles.length) return;
+  listWindow = {label, switching, removing, plan: null, request: listWindow.request + 1, mcc_root: state.settings.mcc_root};
   nameList(label.name);
-  $("#list-go").textContent = t(switching ? "list_switch_go" : "list_install_go");
-  fields.list_profile.innerHTML = state.profiles.map(profile => `<option value="${escapeHTML(profile)}">${escapeHTML(folderLabel(profile))}</option>`).join("");
-  fields.list_profile.value = state.profiles.includes(state.settings.profile) ? state.settings.profile : state.profiles[0];
+  $("#list-go").textContent = t(removing ? "delete_from_mcc" : switching ? "list_switch_go" : "list_install_go");
+  $("#list-go").className = `button ${removing ? "danger" : "primary"}`;
+  $("#list-profile-label").textContent = t(removing ? "list_remove_from" : "list_profile");
+  fields.list_profile.innerHTML = profiles.map(profile => `<option value="${escapeHTML(profile)}">${escapeHTML(folderLabel(profile))}</option>`).join("");
+  fields.list_profile.value = profiles.includes(state.settings.profile) ? state.settings.profile : profiles[0];
   $("#list-from-row").hidden = !switching;
   fields.list_from.innerHTML = `<option value="">${escapeHTML(t("list_from_choose"))}</option>` + state.labels.filter(other => other.as_list && other.map_count && other.id !== label.id).map(other => `<option value="${other.id}">${escapeHTML(other.name)}</option>`).join("");
   const suggest = () => { fields.list_from.value = state.installed_lists[fields.list_profile.value] || ""; if (fields.list_from.selectedIndex < 0) fields.list_from.value = ""; };
@@ -2814,10 +2918,13 @@ function openListDialog(switching) {
   openWindow($("#list-dialog"));
   previewList();
 }
-function nameList(name) { $("#list-dialog-title").textContent = t(listWindow.switching ? "list_switch_title" : "list_install_title", {name}); }
+function nameList(name) {
+  $("#list-dialog-title").textContent = listWindow.removing ? `${t("delete_from_mcc")} · ${name}` : t(listWindow.switching ? "list_switch_title" : "list_install_title", {name});
+}
 function listRequest() {
   const fields = $("#list-form").elements;
-  return {mcc_root: listWindow.mcc_root, label_id: listWindow.label.id, profile: fields.list_profile.value, from_id: listWindow.switching ? fields.list_from.value : null};
+  const list = listWindow.label.id, place = {mcc_root: listWindow.mcc_root, profile: fields.list_profile.value};
+  return listWindow.removing ? {...place, label_id: null, from_id: list} : {...place, label_id: list, from_id: listWindow.switching ? fields.list_from.value : null};
 }
 function closeListOfAnotherFolder(error) {
   if (error.code !== "batch_location_changed") return false;
@@ -2845,16 +2952,16 @@ function listReason({name, reason, values, path}) {
 function showListPlan(note = "") {
   const plan = listWindow.plan;
   const complete = plan && !plan.blocked && !plan.coming.length && !plan.leaving.length;
-  $("#list-go").hidden = !plan || plan.blocked || complete && state.installed_lists[plan.profile] === plan.label_id;
+  $("#list-go").hidden = !plan || plan.blocked || complete && (listWindow.removing || state.installed_lists[plan.profile] === plan.label_id);
   if (!plan) { $("#list-preview").innerHTML = note; return; }
-  nameList(plan.name);  // another window may have renamed one since
-  if (plan.from_id) $("#list-form").elements.list_from.selectedOptions[0].textContent = plan.from_name;
+  nameList(listWindow.removing ? plan.from_name : plan.name);  // another window may have renamed one since
+  if (plan.from_id && listWindow.switching) $("#list-form").elements.list_from.selectedOptions[0].textContent = plan.from_name;
   const several = plan.places.length > 1, inGame = (place, text) => several ? `${gameLabel(place.game)}: ${text}` : text, group = (key, entries) => entries.length ? `<h3>${escapeHTML(t(key))} <span class="muted">(${entries.length})</span></h3><p>${escapeHTML(
     entries.map(entry => several ? `${entry.name || t("unnamed")} (${gameLabel(entry.game)})` : entry.name || t("unnamed")).join(", "))}</p>` : "";
   const reasons = [...plan.problems.map(listReason), ...plan.places.filter(place => place.missing).map(place => inGame(place, counted("list_missing_places", place.missing, {profile: folderLabel(plan.profile)})))];
   const others = plan.places.reduce((sum, place) => sum + place.others, 0), limited = plan.places.find(place => place.limit);
   $("#list-preview").innerHTML = note + (reasons.length ? `<div class="blocked" role="alert"><strong>${escapeHTML(t("list_blocked"))}</strong><ul>${reasons.map(reason => `<li>${escapeHTML(reason)}</li>`).join("")}</ul></div>` : "") +
-    (complete ? `<p>${escapeHTML(t("list_complete"))}</p>` : "") + group("list_leaving", plan.leaving) + group("list_coming", plan.coming) + group("list_staying", plan.staying) +
+    (complete ? `<p>${escapeHTML(t(listWindow.removing ? "list_remove_none" : "list_complete"))}</p>` : "") + group("list_leaving", plan.leaving) + group("list_coming", plan.coming) + group("list_staying", plan.staying) +
     `<p class="muted">${escapeHTML([others ? counted("list_others", others) : "", limited ? inGame(limited, t("list_places", {used: limited.used, after: limited.after, limit: limited.limit})) : ""].filter(Boolean).join(" · "))}</p>`;
 }
 async function runList(event) {
@@ -2883,7 +2990,7 @@ async function runList(event) {
     ...(result.unconfirmed_restores || []).map(item => [item.name, t("list_check_restore", {path:item.path}),
       item.reason === "target_exists" ? errorText(item.reason, {destination:"MCC"}) :
         item.reason && item.reason !== "batch_check" ? listReason({...item, name:"", path:""}) : ""].filter(Boolean).join(" · ")),
-    result.installed.length ? t("list_done_installed", {names: result.installed.join(", ")}) : result.unconfirmed?.length ? "" : t("list_done_installed_none"),
+    result.installed.length ? t("list_done_installed", {names: result.installed.join(", ")}) : result.unconfirmed?.length || listWindow.removing ? "" : t("list_done_installed_none"),
     ...(result.unconfirmed || []).map(item => [item.name, t("list_check_copy", {path:item.path}),
       Number.isInteger(item.count) && item.limit ? `${item.count}/${item.limit}` : ""].filter(Boolean).join(" · "))
   ].filter(Boolean).map(line).join("")}</ul>`));
@@ -3035,6 +3142,8 @@ async function start() {
     startUpdates();
     bindPacks();
     $("#search").oninput = render;
+    $("#clear-filters").innerHTML = $("#clear-pack-filters").innerHTML = CLOSE_ICON;
+    $("#clear-filters").onclick = resetFileFilters;
     FILTER_IDS.forEach(id => $("#" + id).onchange = () => { if (id === "sort") sortDescending = SORTS[$("#sort").value].descending; render(); rememberFilters(); });
     $("#sort-direction").onclick = () => { sortDescending = !sortDescending; render(); rememberFilters(); };
     // Refreshing is real work; meanwhile only its arrow turns.
@@ -3042,7 +3151,7 @@ async function start() {
       const button = $("#refresh-button");
       button.classList.add("spinning");
       try {
-        if (packView === "gallery" && galleryItems) await loadGallery();
+        if (packView === "gallery" && (galleryItems || galleryError)) await loadGallery();
         else await action(() => api("scan", {}), "refresh_done");
       } finally { button.classList.remove("spinning"); }
     };
@@ -3064,7 +3173,7 @@ async function start() {
     $$(".theme-toggle").forEach(button => button.onclick = () => setLook({theme: state.settings.theme === "light" ? "dark" : "light"}));
     $("#folder-back").onclick = () => openFolderView(null);
     $("#stats-toggle").onclick = toggleStats;
-    $("#archive-selected").onclick = archiveSelected;
+    $("#archive-selected").onclick = () => archiveSelected();
     $("#install-selected").onclick = installSelected;
     $("#batch-target").onchange = renderBatchTarget;
     $("#mcc-delete-selected").onclick = () => deleteFromMcc(items().filter(item => selection.has(item.key)).flatMap(item => item.sources));
@@ -3164,10 +3273,10 @@ async function start() {
       if (pendingLists.get(label.id) === clicked) pendingLists.delete(label.id);
       renderLabelFilter();
     };
-    $("#label-rename").onclick = renameLabel;
-    $("#label-delete").onclick = deleteLabel;
+    $("#label-edit").onclick = editChosenLabel;
     $("#list-install").onclick = () => openListDialog(false);
     $("#list-switch").onclick = () => openListDialog(true);
+    $("#list-remove").onclick = () => openListDialog(false, true);
     $("#list-form").onsubmit = runList;
     // While an action runs the mouse reaches no button that starts something (styles.css), nor does the keyboard.
     document.addEventListener("click", event => {

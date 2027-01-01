@@ -14,6 +14,8 @@ from .games import film_digest
 from .transfer import CHUNK
 from .library import FOLDER_COLORS, LibraryError, valid_games
 
+MAX_DETAIL_PICTURES = 8 * 1024 * 1024  # Raw WebP bytes before base64 encoding for the gallery.
+
 
 def require(condition):
     if not condition:
@@ -219,7 +221,7 @@ def references(manifest, entries, take_picture):
             checked.update(chain)
 
 
-def unpack(data, progress, check=lambda: None):
+def unpack(data, progress, check=lambda: None, *, single_variant=False):
     archive = None
     try:
         stream = BytesIO(data) if isinstance(data, bytes) else data
@@ -227,6 +229,14 @@ def unpack(data, progress, check=lambda: None):
         archive = ZipFile(stream)
         check()
         manifest, files = read_files(archive, *limits, check)
+        if single_variant:
+            # The gallery detail is a small JSON response. Reject other contents before
+            # decoding originals or expanding a highly compressed set of pictures.
+            if (manifest.get("pack") or len(manifest["entries"]) != 1
+                    or manifest["entries"][0]["kind"] not in ("map", "gametype")):
+                raise LibraryError("gallery_changed")
+            if sum(member.size for name, member in files.items() if name.startswith("pictures/")) > MAX_DETAIL_PICTURES:
+                raise LibraryError("share_size")
         entries, pictures, used, contents = {}, {}, set(), set()
         film_bytes = sum(member.size for name, member in files.items() if name.endswith(".mov"))
         steps = film_bytes + 2 * sum(name.startswith("pictures/") for name in files)

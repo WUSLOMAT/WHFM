@@ -731,13 +731,22 @@ class BrowserTest(unittest.TestCase):
 
     def test_clear_filters_resets_and_remembers_all_without_breaking_restore(self):
         page = self.page
+        page.evaluate("localStorage.setItem('whfm-game', 'Halo3')")
+        page.reload()
+        page.wait_for_selector(".card-open")
+        self.assertTrue(page.is_hidden(".game-bar"))
+        self.assertTrue(page.is_hidden("#clear-filters"))
         page.click('[data-view="library"][data-kind="map"]')
         page.select_option("#sort", "created")
         page.click("#sort-direction")
+        self.assertTrue(page.is_hidden("#clear-filters"))
         page.select_option("#map-filter", label="Construct")
+        self.assertTrue(page.is_visible(".filters #clear-filters svg"))
         page.select_option("#creator-filter", label="Beta")
         self.assertEqual(page.locator(".card-open").count(), 0)
         page.click("#empty-action")
+        self.assertTrue(page.is_hidden("#clear-filters"))
+        self.assertTrue(page.evaluate("document.activeElement.id === 'search'"))
         self.assertEqual(page.locator(".card-open").count(), 2)
         self.assertEqual(page.locator("#sort").input_value(), "created")
         page.click('[data-view="library"][data-kind="film"]')
@@ -751,6 +760,41 @@ class BrowserTest(unittest.TestCase):
         page.click('[data-view="library"][data-kind="map"]')
         self.assertEqual(page.locator("#creator-filter").input_value(), "Beta")
         self.assertEqual(page.locator(".card-open").count(), 1)
+
+    def test_clear_filters_keeps_folder_selection_and_sort_in_file_areas(self):
+        page, lib = self.page, self.library
+        self.seed_reclaimer()
+        alpha = next(e["id"] for e in lib.state()["entries"] if e["metadata"]["name"] == "Alpha")
+        lib.move_to_folder([alpha], lib.create_folder("map", "Forts")["folder_id"])
+        page.reload()
+        page.wait_for_selector(".card-open")
+        for area in ("library", "discover", "reclaimer"):
+            page.click(f'[data-view="{area}"][data-kind="map"]')
+            if area == "library":
+                page.click(".folder-open")
+            page.click("#select-all")
+            selected = page.evaluate("[...selection]")
+            self.assertTrue(selected)
+            page.select_option("#sort", "created")
+            page.select_option("#status-filter", "installed" if area == "library" else "archived")
+            page.fill("#search", "absent")
+            button = page.locator("#clear-filters")
+            self.assertEqual(button.get_attribute("aria-label"), "Clear filters")
+            self.assertEqual(button.get_attribute("title"), "Clear filters")
+            button.press("Enter")
+            self.assertTrue(button.is_hidden())
+            self.assertTrue(page.evaluate("document.activeElement.id === 'search'"))
+            self.assertEqual(page.input_value("#search"), "")
+            self.assertEqual(page.input_value("#status-filter"), "all")
+            self.assertEqual(page.input_value("#sort"), "created")
+            self.assertEqual(page.evaluate("[...selection]"), selected)
+            if area == "library":
+                self.assertEqual(page.inner_text("#page-title"), "Forts")
+            page.reload()
+            page.wait_for_selector(".card-open")
+            page.click(f'[data-view="{area}"][data-kind="map"]')
+            self.assertTrue(button.is_hidden())
+            self.assertEqual(page.input_value("#sort"), "created", area)
 
     def test_library_mcc_filter_includes_other_profiles_and_temporary(self):
         page = self.page
@@ -1220,17 +1264,23 @@ class BrowserTest(unittest.TestCase):
         page.wait_for_function("!state.folders.length")
         # A label: deleting and renaming.
         label = library.label_entries([ids["One"]], [], [], "Friday")["labels"][0]["id"]
-        for button, answer in (("#label-delete", None), ("#label-rename", "Sunday")):
+        for deleting in (True, False):
             self.open_versions()
             page.select_option("#label-filter", label)
-            page.click(button)
-            library.edit_label(label, f"Meanwhile {button[7:]}")
-            if answer:
-                page.fill("#ask-input", answer)
-            page.click("#ask-ok")
-            toast("Nothing was deleted" if not answer else "Nothing was saved")
-            self.assertEqual(library.state()["labels"][0]["name"], f"Meanwhile {button[7:]}")
-            page.wait_for_function("name => state.labels[0].name === name", arg=f"Meanwhile {button[7:]}")  # shown as it is now
+            page.click("#label-edit")
+            name = f"Meanwhile {deleting}"
+            library.edit_label(label, name)
+            if deleting:
+                page.click("#label-edit-delete")
+                page.click("#ask-ok")
+            else:
+                page.fill("#label-edit-form [name=name]", "Sunday")
+                page.click("#label-edit-form .primary")
+            page.wait_for_selector("#label-edit-form .form-error:not([hidden])")
+            self.assertIn("Nothing was deleted" if deleting else "Nothing was saved", page.inner_text("#label-edit-form .form-error"))
+            self.assertEqual(library.state()["labels"][0]["name"], name)
+            page.wait_for_function("name => state.labels[0].name === name", arg=name)  # shown as it is now
+            page.locator("#label-edit-dialog .close-dialog").first.click()
 
     def held(self, name):
         """From now on this call of the library waits for the returned event; the page stays usable meanwhile. Also returns
@@ -1814,6 +1864,17 @@ class BrowserTest(unittest.TestCase):
 
     def idle(self):
         self.page.wait_for_function("!document.body.classList.contains('busy')")
+
+    def told(self, part):
+        """Waits for a message. One that does not come says what the page showed instead: once in a full run of 0.32.0 a test
+        waited in vain, and more than 70 repeats did not tell why."""
+        try:
+            self.page.wait_for_function("part => document.querySelector('#toast').textContent.includes(part)", arg=part)
+        except Exception as error:
+            if "Timeout" not in str(error):
+                raise
+            self.fail(f"no {part!r}: " + self.page.evaluate("""() => JSON.stringify({told: document.querySelector('#toast').textContent, hidden: document.querySelector('#toast').hidden,
+                busy: document.body.className, chosen: [...selection], scan_failed: state.scan_failed, focus: document.activeElement?.id})"""))
 
     def test_a_question_never_takes_the_place_of_an_open_one(self):
         page, library = self.page, self.library
@@ -2814,7 +2875,7 @@ class BrowserTest(unittest.TestCase):
         page.route("**/api/scan", lambda route: route.abort())
         page.evaluate("() => { const box = document.querySelector('#toast'); if (!box.hidden) box.hidePopover(); box.hidden = true; }")
         page.click("#archive-selected")
-        page.wait_for_function("document.querySelector('#toast').textContent.includes('Click Refresh')")
+        self.told("Click Refresh")
         self.assertEqual((chosen(), page.evaluate("document.querySelector('#toast').textContent").split("\n")[0]), ([], "Archived."))
         page.unroute("**/api/scan")
 
@@ -4656,7 +4717,8 @@ class BrowserTest(unittest.TestCase):
         page.locator("#grid [data-folder] .folder-open").first.click()
         page.locator("#grid .card", has=page.locator("h3", has_text="Alpha")).locator(".card-open").click()
         page.wait_for_selector("#detail-dialog[open] .shot img")
-        self.assertEqual(page.evaluate("[...document.querySelectorAll('.shot img, .detail-hero img')].map(image => image.draggable)"), [False, False])
+        self.assertEqual(page.evaluate("[...document.querySelectorAll('#detail-dialog :is(.shot, .detail-hero) img')].map(image => image.draggable)"), [False, False])
+        self.assertEqual(page.evaluate("document.querySelector('#gallery-info-image').draggable"), False)
 
     def test_details_keep_the_target_and_a_draft_per_entry_until_saved(self):
         page = self.page
@@ -5743,7 +5805,7 @@ class BrowserTest(unittest.TestCase):
         page.evaluate("displaySave")
         page.keyboard.press("Escape")
         self.card("Alpha").locator(".card-open").click()
-        self.assertEqual(page.locator(".detail-hero").bounding_box()["height"], 350)
+        self.assertEqual(page.locator("#detail-dialog .detail-hero").bounding_box()["height"], 350)
         page.keyboard.press("Escape")
         entry = next(entry for entry in self.library.state()["entries"] if entry["metadata"]["name"] == "Alpha")
         self.library.add_screenshot(entry["id"], "view.png", fixtures.picture((1920, 1080)))
@@ -5805,10 +5867,45 @@ class BrowserTest(unittest.TestCase):
         self.assertFalse(page.is_checked("#label-as-list"))
         self.assertFalse(page.is_visible("#list-install"))
 
+    def test_a_label_changed_elsewhere_can_be_saved_with_the_next_click(self):
+        """The refusal shows the label as it is now. Before, every further click was refused, too."""
+        page, lib = self.page, self.library
+        self.seed_lists()
+        page.select_option("#label-filter", label="List A (3)")
+        label = page.input_value("#label-filter")
+        form = page.locator("#label-edit-form")
+
+        def refused_then_saved(elsewhere, wanted):
+            lib.edit_label(label, elsewhere)
+            form.locator("[name=name]").fill(wanted)
+            form.locator(".primary").click()
+            page.wait_for_selector("#label-edit-form .form-error:not([hidden])")
+            self.assertIn("Nothing was saved", form.locator(".form-error").inner_text())
+            self.assertEqual(form.locator("[name=name]").input_value(), elsewhere)
+            form.locator("[name=name]").fill(wanted)
+            form.locator(".primary").click()
+            page.wait_for_selector("#label-edit-dialog", state="hidden")
+            self.assertEqual(next(item["name"] for item in lib.state()["labels"] if item["id"] == label), wanted)
+        page.click("#label-edit")
+        refused_then_saved("Elsewhere", "Mine")
+        self.card("Map 1").locator(".card-check").check()
+        page.click("#label-selected")
+        page.click(f'[data-edit-label="{label}"]')
+        refused_then_saved("Elsewhere again", "Mine again")
+        self.assertIn("Mine again", page.inner_text("#label-list"))
+        page.locator("#label-dialog .close-dialog").first.click()
+        page.click("#label-edit")
+        page.click("#label-edit-delete")
+        page.click("#ask-ok")
+        page.wait_for_selector("#label-edit-dialog", state="hidden")
+        self.assertEqual(page.evaluate("document.activeElement.id"), "label-filter")
+
     def test_label_actions_fit_in_two_rows_at_desktop_width(self):
         page = self.page
         self.seed_lists()
         page.select_option("#label-filter", label="List B (3)")
+        self.assertEqual(page.locator("#list-tools button:visible").evaluate_all("buttons => buttons.map(button => button.id)"),
+                         ["list-install", "list-switch", "label-edit", "list-remove"])  # installing and deleting never side by side
         for language in ("de", "fr", "ru", "en", "es", "it", "nb", "pl", "pt-BR"):
             page.evaluate("language => setDisplay({language})", language)
             page.wait_for_function("Object.keys(pendingDisplay).length === 0")
@@ -5938,6 +6035,12 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(folders(), ["Forts"])
         page.click('#game-filter [data-game="HaloReach"]')  # no map variant of this game
         self.assertEqual((folders(), page.is_visible("#empty"), page.is_visible("#new-folder")), ([], True, False))
+        self.assertTrue(page.is_visible("#clear-filters"))
+        self.assertEqual(page.inner_text("#empty-action"), "Clear filters")
+        page.click("#empty-action")
+        self.assertEqual(page.evaluate("localStorage.getItem('whfm-game')"), "all")
+        self.assertEqual(folders(), ["Forts"])
+        page.click('#game-filter [data-game="HaloReach"]')
         page.click('[data-view="library"][data-kind="gametype"]')  # but one game type
         self.assertEqual((folders(), page.is_visible("#new-folder")), (["Modes"], True))
         page.fill("#search", "nothing is called so")  # searching changes nothing about that
@@ -6494,6 +6597,7 @@ class BrowserTest(unittest.TestCase):
         alpha = next(e["id"] for e in self.library.state()["entries"] if e["metadata"]["name"] == "Alpha")
         with closing(sharing.prepare(self.library, selection=[alpha], pack={"name": "Friday"})) as package:
             package.project.commit(self.library, str(self.library.archive))
+        self.library.save_settings({"detail": 4})
         page.reload()
         page.click("#packs-button")
         pack, = self.library.state()["packs"]
@@ -6517,6 +6621,85 @@ class BrowserTest(unittest.TestCase):
             self.assertEqual(self.library.state()["packs"], [pack])
             self.assertTrue(page.is_hidden("#gallery-picture-dialog"))
 
+    def test_publishing_and_codes_of_packs_show_only_where_they_serve(self):
+        """The pictures for a gallery from level 4, a pack's code on level 5 or beside another pack of the same name."""
+        from whfm import sharing
+        page = self.page
+        page.set_default_timeout(6500)
+        ids = {entry["metadata"]["name"]: entry["id"] for entry in self.library.state()["entries"]}
+
+        def save(name, entry):
+            with closing(sharing.prepare(self.library, selection=[ids[entry]], pack={"name": name})) as package:
+                package.project.commit(self.library, str(self.library.archive))
+        save("Friday", "Alpha")
+        for level in (3, 4, 5):
+            self.library.save_settings({"detail": level})
+            page.reload()
+            page.click("#packs-button")
+            page.wait_for_selector("#pack-list .pack-edit")
+            self.assertEqual((page.is_visible("#gallery-folder-picture"), page.is_visible(".pack-picture"), "#" in page.inner_text("#pack-list .muted")),
+                             (level >= 4, level >= 4, level == 5), level)
+        self.library.save_settings({"detail": 3})
+        save("Friday", "Beta")
+        page.reload()
+        page.click("#packs-button")
+        page.wait_for_function("document.querySelectorAll('.pack-remove').length === 2")
+        self.assertEqual(len({text for text in page.locator("#pack-list .muted").all_inner_texts() if "#" in text}), 2)
+        page.locator(".pack-remove").first.click()
+        self.assertIn("#", page.inner_text("#ask-dialog"))
+        page.click("#ask-cancel")
+        look = page.locator(".pack-remove").first.evaluate("button => [getComputedStyle(button).paddingLeft, getComputedStyle(button).borderTopWidth]")
+        self.assertEqual(look, page.locator(".pack-edit").first.evaluate("button => [getComputedStyle(button).paddingLeft, getComputedStyle(button).borderTopWidth]"))
+
+    def test_a_check_that_is_off_says_so_only_by_its_tick(self):
+        page = self.page
+        page.evaluate("""() => { updateState = {configured:true, preference:false, status:'offline', release:null};
+            galleryState = {configured:true, preference:false, status:'offline', items:[]}; renderUpdates(); showPackSettings(); }""")
+        self.assertEqual((page.text_content("#update-status"), page.text_content("#pack-update-status")), ("", ""))
+        page.evaluate("""() => { updateState = {...updateState, preference:true, status:'current'}; galleryState = {...galleryState, preference:true, status:'unavailable'};
+            renderUpdates(); showPackSettings(); }""")
+        self.assertEqual(page.text_content("#update-status"), "You have the latest version.")
+        self.assertNotEqual(page.text_content("#pack-update-status"), "")
+
+    def test_a_picture_filter_shows_every_card_once(self):
+        """The cards of the folders come to the front then, so their tiles would show them again."""
+        page, lib = self.page, self.library
+        ids = {entry["metadata"]["name"]: entry["id"] for entry in lib.state()["entries"]}
+        lib.move_to_folder([ids["Alpha"]], lib.create_folder("map", "Forts")["folder_id"])
+        page.reload()
+        page.click('[data-view="library"][data-kind="map"]')
+        page.wait_for_selector(".folder-open")
+        page.select_option("#image-filter", "missing")
+        self.assertEqual((page.locator(".folder-open").count(), self.card("Alpha").count()), (0, 1))
+        page.select_option("#image-filter", "all")
+        self.assertEqual((page.locator(".folder-open").count(), self.card("Alpha").count()), (1, 0))
+        page.click(".folder-open")
+        page.select_option("#image-filter", "missing")
+        self.assertEqual(self.card("Alpha").count(), 1)
+        page.click("#folder-back")
+        self.assertEqual((page.locator(".folder-open").count(), self.card("Alpha").count()), (0, 1))
+
+    def test_a_label_counts_what_the_view_shows_and_lists_are_for_maps(self):
+        page, lib = self.page, self.library
+        (self.mcc / "LocalFiles/profile-a/Halo3/GameType").mkdir(parents=True, exist_ok=True)
+        (self.mcc / "LocalFiles/profile-a/Halo3/GameType/mode.bin").write_bytes(fixtures.sample_gametype("Mode"))
+        source = next(source for source in lib.scan()["sources"] if source["filename"] == "mode.bin")
+        mode, = lib.archive_sources([source["id"]])["entry_ids"]
+        maps = [entry["id"] for entry in lib.state()["entries"] if entry["metadata"]["name"] in ("Alpha", "Beta")]
+        lib.label_entries([*maps, mode], name="Mixed")
+        lib.label_entries([mode], name="Modes")
+        page.reload()
+        for kind, labels in (("all", ["Mixed (3)", "Modes (1)"]), ("map", ["Mixed (2)", "Modes (0)"]), ("gametype", ["Mixed (1)", "Modes (1)"])):
+            page.click(f'[data-view="library"][data-kind="{kind}"]')
+            self.assertEqual(page.locator("#label-filter option").all_inner_texts()[1:], labels, kind)
+            for label in labels:
+                page.select_option("#label-filter", label=label)
+                self.assertEqual(page.is_visible("#label-as-list"), kind != "gametype" and label.startswith("Mixed"), (kind, label))
+        self.card("Mode").locator(".card-check").check()
+        page.click("#label-selected")
+        page.fill("#label-form input[name=name]", "Another")
+        self.assertFalse(page.is_visible("#label-form [name=as_list]"))
+
     def test_pack_create_reopen_replace_and_import_as_an_update(self):
         page = self.page
         page.set_default_timeout(6000)
@@ -6530,13 +6713,25 @@ class BrowserTest(unittest.TestCase):
         self.assertIn("Friday", page.inner_text("#export-preview"))
         self.assertEqual(self.library.state()["packs"], [])
 
+        names = []
+
         def download():
             with page.expect_download() as downloaded:
                 page.click("#export-data")
+            names.append(downloaded.value.suggested_filename)
             return downloaded.value.path().read_bytes()
 
         first = download()
         page.wait_for_selector("#pack-list .pack-edit")
+        page.fill("#pack-search", "absent")
+        self.assertTrue(page.is_hidden("#clear-pack-filters"))
+        page.click('[data-pack-type="received"]')
+        self.assertTrue(page.is_visible("#clear-pack-filters svg"))
+        page.click("#clear-pack-filters")
+        self.assertTrue(page.is_hidden("#clear-pack-filters"))
+        self.assertEqual(page.input_value("#pack-filter"), "all")
+        self.assertTrue(page.evaluate("document.activeElement.id === 'pack-search'"))
+        self.assertTrue(page.is_visible("#pack-list .pack-edit"))
         page.reload()
         page.click("#packs-button")
         page.click("#pack-list .pack-edit")
@@ -6548,6 +6743,7 @@ class BrowserTest(unittest.TestCase):
         page.wait_for_selector("#export-data")
         self.assertIn("Alpha → Beta", page.text_content("#export-preview"))
         second = download()
+        self.assertEqual(names, ["WHFM-Pack-Friday-v1.zip", "WHFM-Pack-Friday-v2.zip"])
         page.wait_for_function("state.packs[0]?.version === 2")
         self.library.save_settings({"archive_root": str(self.root / "friend")})
         page.reload()
@@ -7078,13 +7274,17 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(page.locator("#list-go").text_content(), "Install")
         page.locator("#list-dialog .button.close-dialog").click()
         page.fill("#search", "")
-        page.click("#label-rename")
-        page.fill("#ask-input", "Monday")
-        page.click("#ask-ok")
+        page.click("#label-edit")
+        self.assertTrue(page.is_checked("#label-edit-form [name=as_list]"))
+        page.fill("#label-edit-form [name=name]", "Monday")
+        page.click("#label-edit-form .primary")
+        page.wait_for_selector("#label-edit-dialog", state="hidden")
         page.wait_for_function("state.labels.some(label => label.name === 'Monday')")
+        self.assertEqual(page.evaluate("document.activeElement.id"), "label-edit")
         self.assertEqual(page.locator("#label-filter").evaluate("select => select.selectedOptions[0].textContent"), "Monday (3)")
         before = {path: path.read_bytes() for path in self.mcc.rglob("*.mvar")}
-        page.click("#label-delete")
+        page.click("#label-edit")
+        page.click("#label-edit-delete")
         page.wait_for_selector("#ask-dialog[open]")
         self.assertIn("Monday", page.locator("#ask-text").inner_text())
         page.click("#ask-ok")
@@ -7168,6 +7368,46 @@ class BrowserTest(unittest.TestCase):
         page.wait_for_function("listWindow.plan !== null")
         self.assertIn("Halo 3: 5 of 50 places used now, 7 afterwards", page.locator("#list-preview").inner_text())
         page.locator("#list-dialog .button.close-dialog").click()
+
+    def test_a_list_is_taken_out_of_the_profile_where_it_lies(self):
+        page = self.page
+        folder = self.seed_lists()
+        other = self.mcc / "LocalFiles/profile-b/Halo3/Map"
+        self.assertTrue(other.is_dir())
+        page.select_option("#label-filter", label="List A (3)")
+        self.assertEqual(page.inner_text("#list-remove"), "Delete from MCC")
+        page.click("#list-remove")
+        page.wait_for_function("listWindow.plan !== null")
+        self.assertEqual(page.inner_text("#list-dialog-title"), "Delete from MCC · List A")
+        self.assertEqual(page.locator("#list-form select[name=list_profile] option").count(), 1)  # nothing of it lies in the other profile
+        self.assertTrue(page.is_hidden("#list-from-row"))
+        self.assertEqual(page.inner_text("#list-form label:visible span"), "From profile")
+        preview = page.inner_text("#list-preview")
+        for part in ("Goes to the recycle bin (3)", "Map 1, Map 2, Map 3"):
+            self.assertIn(part, preview)
+        self.assertEqual((page.inner_text("#list-go"), page.evaluate("$('#list-go').classList.contains('danger')")), ("Delete from MCC", True))
+        # Another program adds a copy meanwhile: first the new preview, nothing happens yet.
+        (folder / "again.mvar").write_bytes(fixtures.sample("Map 2", map_id=300))
+        page.click("#list-go")
+        page.wait_for_selector("#list-preview .blocked")
+        self.assertEqual(len(list(folder.glob("map-*.mvar"))), 4)
+        page.click("#list-go")
+        page.wait_for_selector("#list-dialog", state="hidden")
+        self.assertIn("3 map variants moved to the recycle bin", page.inner_text("#toast"))
+        names = sorted(fixtures.parse_variant(path.read_bytes())["name"] for path in folder.glob("*.mvar"))
+        self.assertEqual([name for name in names if name.startswith("Map")], ["Map 6"])
+        self.assertTrue(page.is_hidden("#list-remove"))
+        self.assertTrue(page.is_visible("#list-install"))
+        self.assertEqual(page.locator("#grid .card h3").all_inner_texts(), ["Map 1", "Map 2", "Map 3"])  # the library keeps them
+        # Opened while the last map went elsewhere: it says so and offers nothing.
+        page.select_option("#label-filter", label="best maps (1)")
+        page.click("#list-remove")
+        page.wait_for_function("listWindow.plan !== null")
+        (folder / "map-6.mvar").unlink()
+        page.click("#list-go")
+        page.wait_for_function("listWindow.plan && !listWindow.plan.leaving.length")
+        self.assertIn("Nothing from this list is in this profile.", page.inner_text("#list-preview"))
+        self.assertTrue(page.is_hidden("#list-go"))
 
     def test_what_a_stopped_switch_did_is_all_named(self):
         page = self.page
@@ -7873,8 +8113,15 @@ class BrowserTest(unittest.TestCase):
         self.library.scan()
         page.reload()
         page.click('[data-view="discover"][data-kind="map"]')
+        page.select_option("#status-filter", "new")
+        self.assertTrue(self.card("Plain copy").is_visible())
+        page.select_option("#status-filter", "archived")
+        self.assertFalse(self.card("Plain copy").is_visible())
+        page.select_option("#status-filter", "all")
         self.card("Plain copy").locator(".card-check").check()
         self.assertEqual(page.inner_text("#archive-selected"), "Archive 1")
+        self.assertEqual(page.evaluate("""() => archivedSources(items().find(item =>
+            item.metadata.name === 'Plain copy')).map(s => s.filename)"""), ["earlier.mvar"])
         # A concurrent refresh still reports the archive copy that was already present.
         page.evaluate("""() => {
             const key = [...selection][0];
@@ -7893,6 +8140,313 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual((clean.read_bytes(), padded.read_bytes()), (data, data + bytes(12)))
         page.keyboard.press("Escape")
         self.assertTrue(page.is_hidden("#archive-selected"))
+        self.assertFalse(self.card("Plain copy").locator(".card-check").is_checked())
+
+    def test_archive_uses_only_the_chosen_source_and_keeps_first_blocked_selection(self):
+        page = self.page
+        page.set_default_timeout(6500)
+        local = self.mcc / "LocalFiles/profile-a/Halo3/Map"
+        temporary = self.mcc / "Temporary/UserContent/Halo3/Map"
+        temporary.mkdir(exist_ok=True, parents=True)
+        names = ["Detail retry", "Batch retry"]
+        (temporary / "new-only.mvar").write_bytes(fixtures.sample("New map only", map_id=300))
+        for i, name in enumerate(names):
+            payload = fixtures.sample(name, map_id=300)
+            (local / f"old{i}.mvar").write_bytes(payload + bytes(8))
+            key = next(s["id"] for s in self.library.scan()["sources"] if s["filename"] == f"old{i}.mvar")
+            self.library.archive_sources([key])
+            (temporary / f"new{i}.mvar").write_bytes(payload)
+        self.library.scan()
+        page.reload()
+        page.click('[data-view="discover"][data-kind="map"]')
+        page.select_option("#source-filter", "local")
+        page.select_option("#status-filter", "archived")
+        self.card(names[0]).locator(".card-check").check()
+        self.assertTrue(page.is_hidden("#archive-selected"))
+        self.card(names[0]).locator(".card-open").click()
+        self.assertTrue(page.is_hidden("#archive-one"))
+        page.keyboard.press("Escape")
+        page.select_option("#status-filter", "new")
+        page.select_option("#source-filter", "temporary")
+        self.assertTrue(self.card(names[0]).is_visible())
+        self.assertTrue(page.is_hidden("#delete-archived"))
+        page.select_option("#status-filter", "all")
+        with mock.patch("whfm.importing.remove_checked", return_value=False):
+            self.card(names[0]).locator(".card-open").click()
+            with page.expect_response("**/api/archive") as first:
+                page.click("#archive-one")
+            page.wait_for_function("!document.body.classList.contains('busy')")
+            self.assertEqual(len(first.value.json()["archived_sources"]), 1)
+            page.keyboard.press("Escape")
+            self.assertTrue(self.card(names[0]).locator(".card-check").is_checked())
+            self.card(names[1]).locator(".card-check").check()
+            self.card("New map only").locator(".card-check").check()
+            with page.expect_response("**/api/archive") as second:
+                page.click("#archive-selected")
+            page.wait_for_function("!document.body.classList.contains('busy')")
+            self.assertEqual(len(second.value.json()["archived_sources"]), 3)
+            self.assertFalse(self.card("New map only").locator(".card-check").is_checked())
+            for name in names:
+                self.assertTrue(self.card(name).locator(".card-check").is_checked())
+        page.click("#archive-selected")
+        page.wait_for_selector("#archive-selected", state="hidden")
+        for name in names:
+            self.assertFalse(self.card(name).locator(".card-check").is_checked())
+
+    def test_filtered_source_drives_size_and_show_file(self):
+        page = self.page
+        data = fixtures.sample("Filtered size", map_id=300)
+        paths = {"local":self.mcc / "LocalFiles/profile-a/Halo3/Map/older.mvar",
+                 "temporary":self.mcc / "Temporary/UserContent/Halo3/Map/new.mvar"}
+        paths["temporary"].parent.mkdir(parents=True, exist_ok=True)
+        paths["local"].write_bytes(data + bytes(8192))
+        paths["temporary"].write_bytes(data)
+        self.library.scan()
+        page.reload()
+        page.click('[data-view="discover"][data-kind="map"]')
+        page.route("**/api/reveal", lambda route: route.fulfill(json={"shown":""}))
+        for source, path in paths.items():
+            page.select_option("#source-filter", source)
+            self.card("Filtered size").locator(".card-open").click()
+            size = page.evaluate("n => fileSize({kind:'map'},n)", path.stat().st_size)
+            self.assertIn(size, page.inner_text("#detail-dialog .metadata"))
+            with page.expect_response("**/api/reveal") as answer:
+                page.click("#show-file")
+            self.assertEqual(Path(answer.value.request.post_data_json["path"]), path)
+            page.keyboard.press("Escape")
+
+    def test_first_cleanup_with_a_missing_response_state_uses_the_refresh_receipt(self):
+        page = self.page
+        page.set_default_timeout(7000)
+        folder = self.mcc / "LocalFiles/profile-a/Halo3/Map"
+        data = fixtures.sample("Retry pending", map_id=300)
+        path = folder / "first.mvar"
+        path.write_bytes(data + bytes(12))
+        src = next(s for s in self.library.scan()["sources"] if s["filename"] == path.name)
+        self.library.archive_sources([src["id"]])
+        path.write_bytes(data)
+        (folder / "other.mvar").write_bytes(fixtures.sample("Successful", map_id=300))
+        self.library.scan()
+        self.without_state("archive_sources")
+        page.reload()
+        page.click('[data-view="discover"][data-kind="map"]')
+        for name in ("Retry pending", "Successful"):
+            self.card(name).locator(".card-check").check()
+        with mock.patch("whfm.importing.remove_checked", return_value=False), page.expect_response("**/api/scan"):
+            page.click("#archive-selected")
+        page.wait_for_function("state.entries.some(e => e.archive_cleanup) && selection.size === 1")
+        self.assertTrue(self.card("Retry pending").locator(".card-check").is_checked())
+        self.assertFalse(self.card("Successful").locator(".card-check").is_checked())
+
+    def test_export_preview_refreshes_original_status_without_changing_selection(self):
+        page = self.page
+        page.set_default_timeout(6500)
+        entries = {e["metadata"]["name"]:e for e in self.library.state()["entries"]}
+        alpha, beta = (Path(entries[n]["originals"][0]["path"]) for n in ("Alpha","Beta"))
+        raw = alpha.read_bytes()
+        alpha.write_bytes(b"damaged")
+        self.library.scan()
+        page.reload()
+        page.click('[data-view="library"][data-kind="map"]')
+        page.wait_for_function("state.entries.some(e => e.metadata.name === 'Alpha' && !e.originals[0].present)")
+        alpha.write_bytes(raw)
+        beta.write_bytes(fixtures.sample("A different map"))
+        page.click("#share-button")
+        page.click("#export-button")
+        chosen = page.evaluate("[...exportChosen]")
+        page.click("#export-create")
+        page.wait_for_selector("#export-confirm")
+        self.assertEqual(page.evaluate("[...exportChosen]"), chosen)
+        page.keyboard.press("Escape")
+        for name, valid in (("Alpha",True), ("Beta",False)):
+            self.card(name).locator(".card-open").click()
+            self.assertEqual(page.evaluate("openEntry().originals[0].present"), valid)
+            self.assertEqual(page.is_visible("#archive-one"), not valid)
+            self.assertEqual(page.is_visible("#install-button"), valid)
+            page.keyboard.press("Escape")
+
+    def test_returned_cleanup_copy_is_visible_before_reconfirming_deletion(self):
+        page = self.page
+        page.set_default_timeout(6500)
+        name = "Returned copy"
+        data = fixtures.sample(name, map_id=300)
+        path = self.mcc / "LocalFiles/profile-a/Halo3/Map/return.mvar"
+        def archive():
+            src = next(s for s in self.library.scan()["sources"] if s["filename"] == path.name)
+            return self.library.archive_sources([src["id"]])
+        path.write_bytes(data + bytes(8))
+        first = archive()["entry_ids"][0]
+        def original():
+            return Path(next(e for e in self.library.state()["entries"] if e["id"] == first)["originals"][0]["path"])
+        pending = original()
+        path.write_bytes(data)
+        with mock.patch("whfm.importing.remove_checked", return_value=False):
+            archive()
+        original().unlink()
+        pending.unlink()
+        self.library.scan()
+        page.reload()
+        page.click('[data-view="library"][data-kind="map"]')
+        self.card(name).locator(".card-open").click()
+        page.click("#delete-entry")
+        self.assertIn("MCC files stay", page.inner_text("#ask-text"))
+        path.unlink()
+        pending.write_bytes(data + bytes(8))
+        with page.expect_response("**/api/entry/delete") as result:
+            page.click("#ask-ok")
+        self.assertEqual(result.value.json()["error"], "delete_changed")
+        page.wait_for_selector("#detail-dialog .pending-copies")
+        self.assertIn("interrupted cleanup", page.inner_text("#detail-dialog .pending-copies"))
+        self.assertIn(str(pending), page.text_content("#detail-dialog .pending-copies"))
+        self.assertTrue(page.is_visible("#show-file"))
+        page.click("#delete-entry")
+        warning = page.inner_text("#ask-text")
+        self.assertIn("They may be the last ones left.", warning)
+        self.assertIn("Returned copy · Halo 3 · Not in MCC", warning)
+        self.assertIn("Only the listed cleanup copies are verified in the archive.", warning)
+        self.assertNotIn("MCC files stay", warning)
+        page.set_viewport_size({"width": 320, "height": 470})
+        self.assertTrue(page.eval_on_selector("#ask-dialog", "el => el.scrollWidth <= el.clientWidth"))
+        self.assertTrue(page.eval_on_selector("#ask-ok", "el => el.getBoundingClientRect().bottom <= innerHeight"))
+        self.assertTrue(page.eval_on_selector("#ask-text", """el => {
+            const range = document.createRange(), end = el.firstChild.textContent.indexOf("Not in MCC") + 10;
+            range.setStart(el.firstChild, 0);
+            range.setEnd(el.firstChild, end);
+            return range.getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom + 1;
+        }"""))
+        page.click("#ask-cancel")
+        self.assertEqual(pending.read_bytes(), data + bytes(8))
+
+    def test_batch_warning_identifies_games_and_shows_unprotected_copy_first(self):
+        page = self.page
+        page.set_default_timeout(6500)
+        name = "Doppel"
+        data = fixtures.sample_gametype(name)
+        for game in ("Halo3", "Halo3ODST"):
+            folder = self.mcc / "Temporary/UserContent" / game / "GameType"
+            folder.mkdir(parents=True, exist_ok=True)
+            path = folder / (game + ".bin")
+            def archive():
+                source = next(s for s in self.library.scan()["sources"] if s["path"] == str(path))
+                self.library.archive_sources([source["id"]])
+            path.write_bytes(data + bytes(8))
+            archive()
+            path.write_bytes(data)
+            with mock.patch("whfm.importing.remove_checked", return_value=False):
+                archive()
+            if game == "Halo3":
+                path.unlink()
+        self.library.scan()
+        page.reload()
+        page.click('[data-view="library"][data-kind="gametype"]')
+        page.click("#select-all")
+        page.click("#delete-selected")
+        warning = page.text_content("#ask-text")
+        self.assertIn("Doppel · Halo 3 · Not in MCC", warning)
+        self.assertIn("Doppel · Halo 3: ODST · In MCC", warning)
+        self.assertLess(warning.index("Not in MCC"), warning.index("ODST"))
+        self.assertLess(warning.index("last ones left"), warning.index("Not in MCC"))
+        page.click("#ask-cancel")
+
+    def test_expired_mcc_source_rejects_deletion_and_refreshes_the_next_question(self):
+        page = self.page
+        page.set_default_timeout(6500)
+        folder = self.mcc / "Temporary/UserContent/Halo3/Map"
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / "timed.mvar"
+        data = fixtures.sample("Timed", map_id=300)
+        def archive():
+            src = next(s for s in self.library.scan()["sources"] if s["filename"] == path.name)
+            return self.library.archive_sources([src["id"]])
+        path.write_bytes(data + bytes(8))
+        entry = archive()["entry_ids"][0]
+        def original():
+            return Path(next(e for e in self.library.state()["entries"] if e["id"] == entry)["originals"][0]["path"])
+        pending = original()
+        path.write_bytes(data)
+        with mock.patch("whfm.importing.remove_checked", return_value=False):
+            archive()
+        original().unlink()
+        self.library.scan()
+        page.reload()
+        page.click('[data-view="library"][data-kind="map"]')
+        self.card("Timed").locator(".card-open").click()
+        page.click("#delete-entry")
+        self.assertIn("Timed · Halo 3 · In MCC", page.text_content("#ask-text"))
+        path.unlink()
+        with page.expect_response("**/api/entry/delete") as response:
+            page.click("#ask-ok")
+        self.assertEqual(response.value.json().get("error"), "delete_changed")
+        page.wait_for_function("!document.body.classList.contains('busy')")
+        page.click("#delete-entry")
+        self.assertIn("Timed · Halo 3 · Not in MCC", page.text_content("#ask-text"))
+        self.assertNotIn("MCC files stay", page.text_content("#ask-text"))
+        self.assertEqual(pending.read_bytes(), data + bytes(8))
+        page.evaluate("toast('Another warning', true, 30000)")
+        page.click("#ask-ok")
+        page.wait_for_function("document.querySelector('#toast').textContent.includes('Deleted from the library.')")
+        self.assertNotIn("Nothing was deleted", page.text_content("#toast"))
+        self.assertIn("Another warning", page.text_content("#toast"))
+
+    def test_blocked_cleanup_keeps_selection_in_details_and_batch_until_done(self):
+        page = self.page
+        page.set_default_timeout(6500)
+        data = fixtures.sample("Keep selected", map_id=300)
+        path = self.mcc / "LocalFiles/profile-a/Halo3/Map/unlink.mvar"
+        def archive():
+            src = next(s for s in self.library.scan()["sources"] if s["filename"] == path.name)
+            return self.library.archive_sources([src["id"]])
+        path.write_bytes(data + bytes(18))
+        archive()
+        path.write_bytes(data)
+        with mock.patch("whfm.importing.remove_checked", return_value=False):
+            archive()
+            page.reload()
+            page.click('[data-view="discover"][data-kind="map"]')
+            self.card("Keep selected").locator(".card-check").check()
+            with page.expect_response("**/api/archive"):
+                page.click("#archive-selected")
+            page.wait_for_function("!document.body.classList.contains('busy')")
+            self.assertTrue(self.card("Keep selected").locator(".card-check").is_checked())
+            self.card("Keep selected").locator(".card-open").click()
+            with page.expect_response("**/api/archive/cleanup"):
+                page.click("#archive-one")
+            page.wait_for_function("!document.body.classList.contains('busy')")
+            page.keyboard.press("Escape")
+            self.assertTrue(self.card("Keep selected").locator(".card-check").is_checked())
+            self.assertIn("These other files were not removed", page.text_content("#toast"))
+            page.evaluate("toast('Unrelated warning', true, 30000)")
+        page.click("#archive-selected")
+        page.wait_for_selector("#archive-selected", state="hidden")
+        self.assertFalse(self.card("Keep selected").locator(".card-check").is_checked())
+        self.assertNotIn("These other files were not removed", page.text_content("#toast"))
+        self.assertIn("Unrelated warning", page.text_content("#toast"))
+
+    def test_retry_cleanup_from_library_after_mcc_source_is_gone(self):
+        page = self.page
+        page.set_default_timeout(6500)
+        maps = self.mcc / "LocalFiles/profile-a/Halo3/Map"
+        data = fixtures.sample("Clean later", map_id=300)
+        path = maps / "pending.mvar"
+        path.write_bytes(data + bytes(18))
+        def archive():
+            source = next(s for s in self.library.scan()["sources"] if s["filename"] == path.name)
+            return self.library.archive_sources([source["id"]])
+        first = archive()["entry_ids"][0]
+        old = Path(next(e for e in self.library.state()["entries"] if e["id"] == first)["originals"][0]["path"])
+        path.write_bytes(data)
+        with mock.patch("whfm.importing.remove_checked", return_value=False):
+            archive()
+        path.unlink()
+        self.library.scan()
+        page.reload()
+        page.click('[data-view="library"][data-kind="map"]')
+        self.card("Clean later").locator(".card-open").click()
+        self.assertEqual(page.inner_text("#archive-one"), "Retry cleanup")
+        page.click("#archive-one")
+        page.wait_for_selector("#archive-one", state="hidden")
+        self.assertFalse(old.exists())
+        self.assertTrue(page.is_visible("#detail-dialog"))
 
     def test_archive_offers_only_what_the_library_lacks_and_a_missing_original_again(self):
         # (a) A padded copy of the archived Alpha in Temporary: other bytes, but the same variant, so nothing is missing.
@@ -8096,8 +8650,11 @@ class BrowserTest(unittest.TestCase):
                 .map(span => span.querySelector('path').getAttribute('d'))]))""")
             self.assertEqual(shown, {"library": [first(f"library-{theme}")], "discover": [first(f"mcc-{theme}")],
                                      "reclaimer": [first(f"reclaimer-{theme}")]}, theme)
-            self.assertEqual(page.locator("#packs-button .nav-icon").inner_text(), "▤")
-            self.assertEqual(page.locator("#gallery-nav .nav-icon").text_content(), "▦")
+            # Packs and the gallery have one drawing for both, each its own.
+            drawings = page.locator("#packs-button .nav-svg > svg path, #gallery-nav .nav-svg > svg path").evaluate_all("paths => paths.map(path => path.getAttribute('d'))")
+            self.assertEqual((len(drawings), len(set(drawings))), (2, 2), theme)
+            box = page.locator("#packs-button .nav-svg").bounding_box()
+            self.assertEqual((round(box["width"]), round(box["height"])), (20, 20), theme)
             playlists = page.locator('.nav-kind[data-kind="playlist"]')
             self.assertEqual(playlists.count(), 2, theme)
             for index in range(2):

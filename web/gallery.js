@@ -35,8 +35,6 @@ function galleryMenu() {
   const check = $("#gallery-auto input");
   if (!gallerySaving) check.checked = galleryAutoEnabled();
   check.disabled = gallerySaving || desktopOffline;
-  $("#gallery-auto-note").hidden = !online || !galleryState?.configured || !!galleryItems;
-  $("#gallery-auto").title = t("gallery_auto_note");
   $("#gallery-home").hidden = !online;
   $("#gallery-back").hidden = !online || galleryKind === "all";
   if (!online) {
@@ -154,9 +152,108 @@ function galleryListing(items, query, game) {
   label.hidden = !home || !cards;
   $("#gallery-home").hidden = !folders && label.hidden;
   $("#gallery-home").classList.toggle("with-items", !home && !!folders && !!cards);
-  $("#pack-results").hidden = home || !count || galleryBusy || Boolean(galleryError);
+  $("#pack-results").hidden = home || !count || galleryBusy;
   $("#pack-result-count").textContent = counted("results", count);
   return {cards, found:!!(folders || cards)};
+}
+
+// The catalog is enough for the first paint. Only an explicit open of a small
+// variant asks for its original. The service enforces the same limit.
+let galleryDetailOpened = 0;
+async function showGalleryInfo(identifier) {
+  const item = galleryItems?.find(entry => entry.id === identifier);
+  if (!item || packView !== "gallery") return;
+  const dialog = $("#gallery-info-dialog"), status = $("#gallery-info-status");
+  const session = gallerySession, opened = ++galleryDetailOpened, archive = state.archive;
+  const current = () => opened === galleryDetailOpened && dialog.open && packView === "gallery" &&
+    session === gallerySession && state.archive === archive;
+  const type = t({map:"map_variant", gametype:"game_type", film:"film", pack:"pack_single"}[item.kind]);
+  const small = ["map", "gametype"].includes(item.kind) && item.size <= 2 * 1024 * 1024;
+  $("#gallery-info-title").textContent = item.name;
+  $("#gallery-info-type").textContent = [item.games.map(gameLabel).join(" · ").toLocaleUpperCase(lang), type].join(" • ");
+  $("#gallery-info-original").hidden = true;
+  $("#gallery-info-description").textContent = item.description;
+  $("#gallery-info-size").textContent = t("pack_version", {version:item.version});
+  const preview = $("#gallery-info-preview");
+  preview.textContent = t("gallery_preview") + " · " + packageSize(item.size);
+  preview.onclick = () => {
+    if (!current()) return;
+    dialog.close();
+    previewGalleryItem(identifier);
+  };
+  const image = $("#gallery-info-image");
+  image.hidden = true;
+  image.removeAttribute("src");
+  if (item.thumbnail) {
+    image.src = `/api/gallery/image/${encodeURIComponent(item.id)}?revision=${encodeURIComponent(item.sha256)}&session=${encodeURIComponent(session)}`;
+    image.hidden = false;
+  }
+  $("#gallery-info-fields").hidden = $("#gallery-info-pictures").hidden = true;
+  $("#gallery-info-pictures .screenshots").replaceChildren();
+  status.textContent = small ? t("gallery_detail_loading") : "";
+  status.className = "muted";
+  openWindow(dialog);
+  $("#gallery-info-content").scrollTop = 0;
+  if (!small) return;
+  try {
+    const {metadata, pictures} = await api("gallery/detail", {id:identifier, sha256:item.sha256, gallery_session:session});
+    if (!current()) return;
+    const local = state.entries.find(entry => entry.digest === metadata.digest);
+    if (local) {
+      dialog.close();
+      openDetail("entry:" + local.id);
+      return;
+    }
+    renderGalleryDetail(item, metadata, pictures);
+    status.textContent = "";
+  } catch (error) {
+    if (!current()) return;
+    status.className = "notice";
+    status.textContent = error.message || t("error_gallery_unavailable");
+  }
+}
+
+function renderGalleryDetail(item, meta, pictures) {
+  const original = $("#gallery-info-original"), fields = $("#gallery-info-fields");
+  original.textContent = meta.name;
+  original.hidden = !meta.name || meta.name === item.name;
+  $("#gallery-info-description").textContent = [...new Set([item.description, meta.description].filter(Boolean))].join("\n\n");
+  fields.replaceChildren();
+  const variant = {metadata:meta}, creator = creatorInfo(variant);
+  const keys = isGametype(meta) ? ["base_mode", "creator"] : ["map", "creator", "map_id"];
+  for (const key of [...keys, "file_size", "variant_date"]) {
+    if (!shown(fieldLevel(key, meta))) continue;
+    const value = key === "creator" ? creator.name || meta.author_field : fieldText(variant, key);
+    if (value === "") continue;
+    const row = document.createElement("div"), label = document.createElement("dt"), text = document.createElement("dd");
+    label.textContent = fieldLabel(key === "creator" ? creator.key : key, key === "variant_date" && timeShown(3));
+    text.textContent = value || t("unknown");
+    if (key === "creator" || key === "map") text.className = "strong";
+    row.append(label, text);
+    fields.append(row);
+  }
+  fields.hidden = false;
+  if (!pictures.length) return;
+  const shots = pictures.map(data => ({galleryImage:"data:image/webp;base64," + data, filename:item.name}));
+  const image = $("#gallery-info-image");
+  image.src = shots[0].galleryImage;
+  image.hidden = false;
+  const strip = $("#gallery-info-pictures .screenshots");
+  shots.forEach((shot, i) => {
+    const frame = document.createElement("div"), button = document.createElement("button"), img = new Image();
+    frame.className = "shot";
+    button.className = "shot-open";
+    button.type = "button";
+    img.src = shot.galleryImage;
+    img.alt = `${shot.filename} · ${i + 1} / ${shots.length}`;
+    img.loading = "lazy";
+    img.draggable = false;  // as in the library
+    button.append(img);
+    button.onclick = () => openLightbox(shots, i);
+    frame.append(button);
+    strip.append(frame);
+  });
+  $("#gallery-info-pictures").hidden = false;
 }
 
 // A publication file is separate from the playable pack and does not change its version.
@@ -219,6 +316,17 @@ function prepareGalleryPicture(pack = null) {
 }
 
 function bindGallery() {
+  $("#gallery-info-image").onerror = event => { event.target.hidden = true; };
+  $("#gallery-info-dialog").addEventListener("close", event => {
+    if (event.target.open) return;
+    $("#gallery-info-pictures .screenshots").replaceChildren();
+    $("#gallery-info-image").removeAttribute("src");
+    if (lightbox.shots[0]?.galleryImage) {
+      lightboxLoad++;
+      lightbox.shots = [];
+      $("#lightbox-image").removeAttribute("src");
+    }
+  });
   $("#gallery-folder-picture").onclick = () => prepareGalleryPicture();
   $("#packs-view").addEventListener("error", event => {
     const img = event.target;

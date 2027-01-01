@@ -27,6 +27,44 @@ def digest_file(path, check=None):
     return digest.hexdigest()
 
 
+def keeps_file_ids(path):
+    """Whether a file keeps its ID under a new name. NTFS and ReFS open files by ID. FAT and exFAT make it from the folder and
+    the place in it, so that the same file has another one after a rename. Windows says which kind a volume is."""
+    if os.name != "nt":
+        return True
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    volume, flags = ctypes.create_unicode_buffer(32768), wintypes.DWORD()
+    return not (kernel.GetVolumePathNameW(wintypes.LPCWSTR(str(path)), volume, len(volume))
+                and kernel.GetVolumeInformationW(volume, None, 0, None, None, ctypes.byref(flags), None, 0)
+                and not flags.value & 0x01000000)  # FILE_SUPPORTS_OPEN_BY_FILE_ID; unknown counts as NTFS, the strict way
+
+
+def same_after_rename(path, now, before, fields=2):
+    """Whether these are the first fields of one file_identity before and after WHFM renamed the file to path. Where the ID
+    changes with the name, device, size and date have to do. The caller compares the content as well."""
+    now, before = tuple(now[:fields]), tuple(before[:fields])
+    return now == before or (now[0], now[2:]) == (before[0], before[2:]) and not keeps_file_ids(path)
+
+
+def same_number(path, now, before):
+    """As same_after_rename, for the bare file number that a journal keeps."""
+    return now == before or not keeps_file_ids(path)
+
+
+def renamed(target, opened):
+    """What identifies a file after WHFM renamed it through a handle that is still open: nobody else can write, replace or
+    remove it until then, so the name belongs to it. Only a volume with changing IDs needs the new one."""
+    if keeps_file_ids(target):
+        return opened
+    try:
+        return target.lstat()
+    except OSError as error:
+        raise UnconfirmedCopy(errno.EIO, "check destination", str(target)) from error
+
+
 def file_identity(path, *, follow_symlinks=True):
     try:
         info = path.stat() if follow_symlinks else path.lstat()
@@ -251,6 +289,7 @@ def publish_new(part, target, opened, expected, *, check=None, held=None, after_
             if check:
                 check()
             _win_change(source, target)
+            opened = renamed(target, opened)
             if after_publish:
                 try:
                     after_publish()
@@ -330,10 +369,12 @@ def write_whole(target, data, part=None, replace=False, check=None, *, held=None
                 with _win_file(part, change_name=True) as source:
                     verify_copy(part, opened, expected, stream=source)
                     _win_change(source, target, replace=True)
+                    moved = renamed(target, opened)
             else:
                 verify_copy(part, opened, expected)
                 part.replace(target)
-            verify_copy(target, opened, expected)
+                moved = opened
+            verify_copy(target, moved, expected)
         else:
             options = {"rollback_check": rollback_check} if rollback_check is not None else {}
             return publish_new(part, target, opened, expected, check=check, held=held, **options)

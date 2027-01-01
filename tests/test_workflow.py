@@ -102,6 +102,12 @@ def assert_unverified_part(test, lib, part):
     test.assertIn({"code": "unverified_part", "path": str(part)}, lib.scan()["warnings"])
 
 
+def assert_known_part_gone(test, lib, part):
+    """Its content is whole in the library, so nothing is left to keep or to report."""
+    test.assertFalse(part.exists())
+    test.assertNotIn(str(part), [warning["path"] for warning in lib.scan()["warnings"]])
+
+
 def unnumbered(state):
     """A whole state to compare with another one; each has a number of its own."""
     return json.dumps({key: value for key, value in state.items() if key != "number"}, sort_keys=True)
@@ -3677,10 +3683,8 @@ class OtherGamesTest(unittest.TestCase):
                 lib.open_archive()
                 self.assertTrue(target.is_file())
                 self.assertEqual(digest_file(target), raw)
-                if step == "written":
-                    assert_unverified_part(self, lib, part)
-                else:
-                    self.assertFalse(stage.folder.exists())
+                assert_known_part_gone(self, lib, part)
+                self.assertFalse(stage.folder.exists())
 
     def test_a_crash_before_anything_was_published_does_not_block_deleting(self):
         import uuid
@@ -3830,7 +3834,8 @@ class OtherGamesTest(unittest.TestCase):
         self.assertEqual(len(journal.read_bytes().splitlines()), 2)
         lib.open_archive()
         self.assertTrue(target.is_file())
-        assert_unverified_part(self, lib, stage.folder / "1.whfm-part")
+        assert_known_part_gone(self, lib, stage.folder / "1.whfm-part")
+        assert_unverified_part(self, lib, stage.folder / "0.whfm-part")  # never imported
         self.assertEqual(lib.delete_entries([a])["deleted"], [a])
         with lib.db() as db:
             self.assertTrue(lib.holds(db, b))
@@ -4319,7 +4324,7 @@ class OtherGamesTest(unittest.TestCase):
         self.assertFalse(list(lib.archive.glob(".whfm-import-*")))
         self.assertEqual(lib.delete_entries(deleting)["deleted"], deleting)
 
-    def test_protect306_failed_deletion_without_journal_retains_unowned_duplicates(self):
+    def test_protect306_failed_deletion_without_journal_keeps_what_is_not_in_the_library(self):
         import errno
         lib = self.library
         deleting, targets = self.shared_pairs()
@@ -4346,17 +4351,22 @@ class OtherGamesTest(unittest.TestCase):
         original = first.read_bytes()
         second = folder / "1.whfm-part"
         duplicate = second.read_bytes()
-        for expected in (b"unknown", original):
-            first.write_bytes(expected)
-            lib.open_archive()
-            self.assertEqual(first.read_bytes(), expected)
-            self.assertEqual(second.read_bytes(), duplicate)
-            assert_unverified_part(self, lib, first)
-            assert_unverified_part(self, lib, second)
-            self.assertEqual([p.read_bytes() for p in targets], [b"damaged"] * 2)
+        whole = [Path(entry["originals"][0]["path"]) for entry in lib.state()["entries"] if entry["id"] in deleting]
+        first.write_bytes(b"unknown")
+        lib.open_archive()  # the first start only notes that nothing was published
+        self.assertEqual((first.read_bytes(), second.read_bytes()), (b"unknown", duplicate))
+        assert_unverified_part(self, lib, second)
+        lib.open_archive()
+        self.assertEqual(first.read_bytes(), b"unknown")
+        assert_unverified_part(self, lib, first)
+        assert_known_part_gone(self, lib, second)
+        first.write_bytes(original)
+        lib.open_archive()
+        assert_known_part_gone(self, lib, first)
+        self.assertCountEqual([path.read_bytes() for path in whole], [original, duplicate])
+        self.assertEqual([p.read_bytes() for p in targets], [b"damaged"] * 2)
         self.assertEqual(lib.delete_entries(deleting)["deleted"], deleting)
-        self.assertEqual(first.read_bytes(), original)
-        self.assertEqual(second.read_bytes(), duplicate)
+        self.assertCountEqual([path.read_bytes() for path in lib.archive.rglob("*.bin") if path.read_bytes() != b"damaged"], [original, duplicate])
 
     def test_protect306_late_change_of_shared_copy_preserves_each_last_good_source(self):
         from whfm import importing
@@ -5098,7 +5108,7 @@ class OtherGamesTest(unittest.TestCase):
                 lib.open_archive()
                 self.assertEqual(a.read_bytes(), shared)
                 self.assertEqual(b.read_bytes(), shared)
-                assert_unverified_part(self, lib, stage.folder / "0.whfm-part")
+                assert_known_part_gone(self, lib, stage.folder / "0.whfm-part")
 
     def test_every_variant_goes_back_only_into_its_own_games_folder(self):
         shared = sample_gametype("Shared", mode=2)  # the same bytes as a game type of Halo 3 and of ODST
@@ -7198,10 +7208,8 @@ class SecondLookTest(WorkflowTest):
                 with lib.db() as db:
                     self.assertTrue(lib.holds(db, key))
                 self.assertEqual(digest_file(target), raw)
-                if step == "written":
-                    assert_unverified_part(self, lib, part)
-                else:
-                    self.assertFalse(stage.folder.exists())
+                assert_known_part_gone(self, lib, part)
+                self.assertFalse(stage.folder.exists())
                 with self.assertRaises(OSError):
                     sharing.read_file(lib.archive, target.relative_to(lib.archive), sharing.MAX_ORIGINAL)
 
@@ -8179,7 +8187,7 @@ class SecondLookTest(WorkflowTest):
         target.unlink()
         lib.open_archive()
         self.assertEqual(target.read_bytes(), data)
-        assert_unverified_part(self, lib, part)
+        assert_known_part_gone(self, lib, part)
 
     def test_service_pending_variant_survives_another_failed_recovery(self):
         import sqlite3
@@ -8203,7 +8211,7 @@ class SecondLookTest(WorkflowTest):
         self.works_again()
         lib.open_archive()
         self.assertEqual(target.read_bytes(), data)
-        assert_unverified_part(self, lib, part)
+        assert_known_part_gone(self, lib, part)
 
     def test_service_recovers_an_interrupted_download_with_different_raw_bytes(self):
         from contextlib import ExitStack
@@ -8231,10 +8239,8 @@ class SecondLookTest(WorkflowTest):
                 with lib.db() as db:
                     self.assertTrue(lib.holds(db, key))
                 self.assertEqual(target.read_bytes(), data)
-                if step == "written":
-                    assert_unverified_part(self, lib, part)
-                else:
-                    self.assertFalse(stage.folder.exists())
+                assert_known_part_gone(self, lib, part)
+                self.assertFalse(stage.folder.exists())
 
     def test_recovery_blocked_original_keeps_a_published_repair_and_its_journal(self):
         from contextlib import ExitStack
@@ -8332,7 +8338,7 @@ class SecondLookTest(WorkflowTest):
         lib.open_archive()
         self.assertTrue(original.exists())
         self.assertEqual(original.read_bytes(), raw)
-        assert_unverified_part(self, lib, part)
+        assert_known_part_gone(self, lib, part)
 
     def test_recovery_film_source_checked_even_when_the_archive_is_whole(self):
         lib = self.library

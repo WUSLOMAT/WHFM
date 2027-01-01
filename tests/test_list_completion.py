@@ -23,6 +23,7 @@ class ListCompletionTest(copies.PrivateCopies):
     map = staticmethod(fixtures.ListsTest.map)
     new_label = fixtures.ListsTest.new_label
     put = fixtures.ListsTest.put
+    there = fixtures.ListsTest.there
     run_list = fixtures.ListsTest.run_list
 
     def setUp(self):
@@ -46,6 +47,54 @@ class ListCompletionTest(copies.PrivateCopies):
                     action(db)
 
         return mock.patch.object(self.library, "db", intervene)
+
+    def take_out(self, label, profile="first"):
+        plan = self.library.plan_list(None, profile, label)
+        return plan, self.library.apply_list(None, profile, label, plan["token"])
+
+    def test_taking_a_list_out_moves_only_its_own_maps(self):
+        self.put("first", 3, 9, 10)
+        self.put("second", 1)
+        self.run_list(self.a)
+        plan, result = self.take_out(self.a)
+        self.assertEqual(([item["name"] for item in plan["leaving"]], plan["coming"], plan["staying"], plan["blocked"]),
+                         (["Map 01", "Map 02", "Map 03", "Map 04", "Map 05"], [], [], False))
+        self.assertEqual((result["done"], sorted(result["removed"]), result["installed"]), (True, [f"Map {number:02d}" for number in range(1, 6)], []))
+        self.assertEqual((self.there(), self.there("second")), ([9, 10], [1]))
+        self.assertEqual(len(fixtures.TRASHED), 5)
+        state = self.reopen()
+        self.assertEqual(state["installed_lists"], {})
+        self.assertTrue(all(original["present"] for entry in state["entries"] for original in entry["originals"]))
+        again, result = self.take_out(self.a)
+        self.assertEqual((again["leaving"], result["done"], result["removed"]), ([], True, []))
+
+    def test_taking_a_list_out_keeps_another_one_in_mind(self):
+        self.run_list(self.b)
+        self.put("first", 3)
+        _, result = self.take_out(self.a)
+        self.assertTrue(result["done"])
+        self.assertEqual(self.there(), [7, 8])  # 1 and 2 belong to both, the window named them
+        self.assertEqual(self.reopen()["installed_lists"], {"first": self.b})
+
+    def test_taking_a_list_out_needs_every_original(self):
+        entry = next(entry for entry in self.library.state()["entries"] if entry["id"] == self.ids[2])
+        Path(entry["originals"][0]["path"]).write_bytes(b"changed by somebody")
+        plan, result = self.take_out(self.a)
+        self.assertTrue(plan["blocked"])
+        self.assertEqual([(problem["name"], problem["reason"]) for problem in plan["problems"]], [("Map 02", "not_held")])
+        self.assertFalse(result["done"])
+        self.assertEqual((self.there(), fixtures.TRASHED), ([1, 2], []))
+
+    def test_taking_a_list_out_stops_when_something_changed_since_the_preview(self):
+        plan = self.library.plan_list(None, "first", self.a)
+        self.put("first", 4)
+        result = self.library.apply_list(None, "first", self.a, plan["token"])
+        self.assertEqual((result["done"], result["changed"], [item["name"] for item in result["plan"]["leaving"]]), (False, True, ["Map 01", "Map 02", "Map 04"]))
+        self.assertEqual((self.there(), fixtures.TRASHED), ([1, 2, 4], []))
+
+    def test_taking_nothing_out_is_no_request(self):
+        with self.assertRaises(fixtures.LibraryError):
+            self.library.plan_list(None, "first", None)
 
     def test_staying_map_replaced_before_removal(self):
         self.put("first", 3)

@@ -755,10 +755,15 @@ class SharedRemovalTest(unittest.TestCase):
                 self.assertTrue(part.exists())
                 self.assertIn(str(part), caught.exception.values["unchecked"])
                 data = part.read_bytes()
-                for _ in range(2):
+                for start in range(2):
                     self.library.open_archive()
+                    if occupied and start:  # with the bytes of a whole original, which the library keeps
+                        fixtures.assert_known_part_gone(self, self.library, part)
+                        continue
                     self.assertEqual(part.read_bytes(), data)
                     fixtures.assert_unverified_part(self, self.library, part)
+                if occupied:
+                    self.assertIn(data, [path.read_bytes() for path in (self.library.archive / "files").rglob("*.bin")])
                 self.assertEqual([p.read_bytes() for p in targets], [b"damaged"] * 2)
 
 

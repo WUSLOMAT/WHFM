@@ -16,8 +16,8 @@ from .films import LAYOUT, starts_with_chunks
 from .games import HALO2_SIZE, MEGALO, ODST_FILM, megalo_film_layout, variant_digest
 from .images import ImageError, decode
 from .transfer import (UnconfirmedCopy, check_published, copy_file, digest_file, discard_part, file_identity, publish_new,
-                       remove_damaged_film, take_back, verify_copy)
-from .library import ENTRY_ID, LibraryError, archive_identity, connect, folder_games, now, places_of
+                       remove_damaged_film, same_after_rename, same_number, take_back, verify_copy)
+from .library import ENTRY_ID, LibraryError, archive_identity, connect, folder_games, now, own_mcc_file, padding_status, places_of
 
 
 def recognizable_original(path, size):
@@ -186,7 +186,7 @@ def preserve_displaced(root, old, identity, digest, *, source=None, rollback=Non
                     if unchecked is not None:
                         unchecked.add(str(part))
             created, actual = checked_copy(saved)
-            if not written or not created or written[:2] != created[:2] or actual != digest:
+            if not written or not created or not same_after_rename(saved, created, written) or actual != digest:
                 raise LibraryError("file_access", path=str(saved))
             if rollback is not None:
                 rollback.callback(discard_duplicate, saved, created, old, identity, digest)
@@ -763,13 +763,13 @@ def finish_repair(path, backup, digest, repair, recovered=None):
                 raise OSError("old film still needs verification")
         return
     saved = file_identity(backup)
-    if not saved or backup.resolve() != backup or saved[:2] != tuple(identity[:2]):
+    if not saved or backup.resolve() != backup or not same_after_rename(backup, saved, identity):
         return
     published = file_identity(path)
     if published and digest_file(path) != digest:
         return
     actual = digest_file(backup)
-    if actual != digest and (actual != damaged or saved[:4] != tuple(identity[:4])):
+    if actual != digest and (actual != damaged or not same_after_rename(backup, saved, identity, 4)):
         return
     if file_identity(backup) != saved or file_identity(path) != published:
         return
@@ -795,6 +795,17 @@ def checked_copy(path, check=None):
     return identity, actual
 
 
+def deletion_originals(db, entry_id):
+    """Use one inventory for preserving shared variants and for final removal, including blocked cleanup."""
+    rows = db.execute("SELECT relative_path, raw_digest FROM originals WHERE entry_id=?", (entry_id,)).fetchall()
+    result = [(r[0], r[1]) for r in rows]
+    for name, raw in db.execute("SELECT relative_path, candidate FROM padding_checks WHERE entry_id=?", (entry_id,)):
+        if (valid_destination(name, raw) and name.startswith(f"files/{entry_id}/") and name.endswith((".mvar", ".bin"))
+                and not db.execute("SELECT 1 FROM originals WHERE relative_path=?", (name,)).fetchone()):
+            result.append((name, raw))
+    return result
+
+
 class Recovery:
     """Match complete copies to committed entries, even if a rename beat the catalog commit."""
     def __init__(self, root, db):
@@ -807,6 +818,7 @@ class Recovery:
         self.image_journals = set()
         self.image_paths_unknown = False
         self.deletion_checks = {}
+        self.deleting_originals = {}
         self.required = defaultdict(set)
         self.survivors = {}
         self.originals = defaultdict(list)
@@ -888,6 +900,62 @@ class Recovery:
             raise OSError("incomplete recovery")
         self.healed.add(relative)
 
+    def remember_file(self, path):
+        """Only files already here may be considered by subsequent cleanup passes."""
+        if path not in self.deletion_checks:
+            try:
+                self.deletion_checks[path] = file_identity(path, follow_symlinks=False)
+            except (OSError, RuntimeError):
+                self.deletion_checks[path] = None
+
+    def plan_removals(self, deleting, confirmed):
+        """Bind even absent originals before any shared-copy work, including absent directories."""
+        self.deleting_originals = {key: deletion_originals(self.db, key) for key in deleting}
+        self.confirmed = {}
+        for key, originals in self.deleting_originals.items():
+            for name, raw in originals:
+                path = self.root / name
+                if confirmed is None:
+                    self.remember_file(path)
+                    continue
+                if path not in confirmed[key]:
+                    raise LibraryError("delete_changed")
+                identity, status = confirmed[key][path]
+                self.confirmed[path] = (raw, identity, status)
+                self.deletion_checks[path] = identity if status in ("original", "verified") else None
+
+    def check_removals(self, mcc, mcc_root):
+        """A returned or replaced copy needs a new question, even if its bytes are identical."""
+        # Finish slow content checks first, then compare the identities and absences together.
+        sources = {}
+        for path, raw in mcc.items():
+            try:
+                if not own_mcc_file(path, mcc_root):
+                    raise LibraryError("delete_changed")
+                identity, actual = checked_copy(path)
+                if not identity or actual != raw:
+                    raise LibraryError("delete_changed")
+                sources[path] = identity
+            except (OSError, RuntimeError) as error:
+                raise LibraryError("delete_changed") from error
+        for path, (raw, identity, status) in self.confirmed.items():
+            if status in ("verified", "changed") and padding_status(path, raw) != (identity, status):
+                raise LibraryError("delete_changed")
+        for path, identity in sources.items():
+            try:
+                if file_identity(path, follow_symlinks=False) != identity or not own_mcc_file(path, mcc_root):
+                    raise LibraryError("delete_changed")
+            except (OSError, RuntimeError) as error:
+                raise LibraryError("delete_changed") from error
+        for path, (_, identity, status) in self.confirmed.items():
+            if status == "unreadable":
+                continue  # never a removal target
+            try:
+                if file_identity(path, follow_symlinks=False) != identity:
+                    raise LibraryError("delete_changed")
+            except (OSError, RuntimeError) as error:
+                raise LibraryError("delete_changed") from error
+
     def shared_destinations(self, deleting, unresolved):
         """Check the whole selection before copying or changing any survivor."""
         destinations = {}
@@ -901,6 +969,12 @@ class Recovery:
             possible = [other for other, (title, ext) in survivors.items() if title != game and ext == suffix]
             if not possible:
                 continue
+            # Missing and redirected directories cannot authorize a later removal.
+            planned = {}
+            for relative, _ in self.deleting_originals[key]:
+                source = self.root / relative
+                planned[source] = self.deletion_checks[source]
+                self.deletion_checks[source] = None
             # A different download trailer gives an interrupted repair a different name. The catalog
             # alone cannot tell us which originals have already been published into the entry folder.
             directory = self.root / "files" / key
@@ -915,13 +989,11 @@ class Recovery:
             # Deletion uses the catalog path. On Windows the spelling in a directory listing can differ,
             # and early catalogs did not require a checksum in the filename.
             sources = {}
-            rows = self.db.execute("SELECT relative_path, raw_digest FROM originals WHERE entry_id = ?", (key,))
-            for relative, raw in rows:
+            for relative, raw in self.deleting_originals[key]:
                 source = self.root / relative
                 if source.parent != directory or source in sources or not re.fullmatch(r"[a-f0-9]{64}", raw):
                     raise LibraryError("shared_original", path=str(source))
                 sources[source] = raw
-                self.deletion_checks[source] = None
             for source in files:
                 if source.suffix == suffix and valid_destination(source.relative_to(self.root).as_posix(), source.stem):
                     sources.setdefault(source, source.stem)
@@ -931,10 +1003,11 @@ class Recovery:
                     if actual != raw or not identity[2]:
                         continue
                     matches = self.matches(source, identity, raw)
-                    if source in self.deletion_checks:
+                    if source in planned:
                         if (key, suffix) not in matches:
                             raise ValueError("unconfirmed catalog variant")
-                        self.deletion_checks[source] = identity
+                        if planned[source] == identity:
+                            self.deletion_checks[source] = identity
                 except (OSError, ValueError, TypeError, RuntimeError, MemoryError, BufferError, OverflowError) as error:
                     # An unrelated intact game is no reason to block deletion of a locked file.
                     if all(self.whole_variant(other, suffix) for other in possible):
@@ -1081,7 +1154,7 @@ class Recovery:
         size = identity[2]
         if published:
             inode, expected = published
-            if identity[1] != inode:
+            if not same_number(part, identity[1], inode):
                 return
             variant = bool(size and self.variants and part.suffix in (".mvar", ".bin"))
         else:
@@ -1143,6 +1216,71 @@ def verified_part(part, identity, path, raw):
         matched = prefix.hexdigest()
     check_published(path, before)
     return file_identity(part) == identity and part.resolve() == part and matched
+
+
+# The names WHFM gives to copies it has not finished: a random one in MCC and Reclaimer, up to 0.29.9 after the name of the
+# destination, and a number in the folder of an import.
+PLACED_PART = re.compile(r"(?:.+\.)?[0-9a-f]{32}(?:\.(?:mvar|bin|mov|film|json))?\.whfm-part")
+STAGED_PART = re.compile(r"(?:0|[1-9][0-9]{0,5})(?:\.(?:mvar|bin|json))?\.whfm-part")
+FIRST_BYTES = 4096  # of a file, enough to tell nearly all apart
+
+
+def remove_known_parts(root, db, parts, own):
+    """A leftover of an interrupted copy goes once everything in it also stands at the start of an original, or is a picture,
+    that is whole in the library right now. Anything else could be the only copy, and a name that is not WHFM's own (own, one
+    of the patterns above) somebody else's file. Returns what is left."""
+    left, originals, pictures = [], None, {}
+    for part in parts:
+        try:
+            if not own.fullmatch(part.name):
+                raise OSError("not a name of WHFM")
+            identity = file_identity(part, follow_symlinks=False)
+            if not identity:
+                continue
+            if part.resolve() != part or not part.is_file() or part.lstat().st_nlink != 1:
+                raise OSError("not a plain copy")
+            with part.open("rb") as stream:
+                start = stream.read(65536)
+            if originals is None:
+                # Read once for all parts: with many of both, a start would take minutes. Sizes and first bytes only rule
+                # files out; remove_known_part reads what fits again.
+                originals, registered = [], {root / name: raw for name, raw in db.execute("SELECT relative_path, raw_digest FROM originals")}
+                disputed = {root / row[0] for row in db.execute("SELECT relative_path FROM unverified_images")}
+                for path in registered.keys() | referenced_paths(root, db) - disputed:
+                    try:
+                        size = path.lstat().st_size
+                        if path in registered:
+                            with path.open("rb") as stream:
+                                originals.append((size, stream.read(FIRST_BYTES), path, registered[path]))
+                        else:
+                            pictures.setdefault(size, []).append((path, None))
+                    except OSError:
+                        continue
+            fitting = [(path, raw) for size, first, path, raw in originals if size >= identity[2] and first.startswith(start[:FIRST_BYTES])]
+            if any(remove_known_part(part, identity, start, path, raw) for path, raw in fitting + pictures.get(identity[2], [])):
+                continue
+        except (OSError, RuntimeError):
+            pass
+        left.append(part)
+    return left
+
+
+def remove_known_part(part, identity, start, path, raw):
+    """raw: the checksum of an original; None for a picture, which has to be the same as a whole."""
+    try:
+        size = path.lstat().st_size
+        if size < identity[2] or raw is None and size != identity[2]:
+            return False
+        with path.open("rb") as stream:  # nearly all differ here already
+            if stream.read(len(start)) != start:
+                return False
+        with ExitStack() as held:
+            hold_read_only(path, held)
+            raw = raw or checked_copy(path)[1]
+            matched = verified_part(part, identity, path, raw)
+            return bool(matched) and take_back(part, matched, identity, check=lambda: bool(surviving_copy(path, raw)))
+    except (OSError, ValueError, RuntimeError):
+        return False
 
 
 def old_film_parts(path, raw, recovery=None, metadata=None):
@@ -1446,7 +1584,7 @@ def disputed_journal_images(root, records, tail, confirmed=None):
             identity = file_identity(path, follow_symlinks=False)
             if not identity:
                 continue
-            if identity[1] == inode and path.resolve() == path and path.is_file():
+            if same_number(path, identity[1], inode) and path.resolve() == path and path.is_file():
                 stamp = archive_identity(path, path.lstat())
                 if checked_copy(path) == (identity, digest):
                     checked[relative] = identity, stamp, digest
@@ -1684,15 +1822,24 @@ def pending_repairs(root, db, deleting, active):
 
 
 @contextmanager
-def deletion_plan(library, deleting):
+def deletion_plan(library, deleting, confirmed=None):
     """Keep repair rollback available until the catalog has committed every deletion."""
     stage = None
+    files, mcc = confirmed if confirmed is not None else (None, {})
+    try:
+        mcc_root = Path(library.config["mcc_root"]).expanduser().resolve(strict=True) if mcc else None
+    except (OSError, RuntimeError) as error:
+        raise LibraryError("delete_changed") from error
     with ExitStack() as temporary, ExitStack() as rollback:
         with library.db() as db:
             for key in deleting:
                 library.entry(db, key)
             pending = pending_repairs(library.archive, db, deleting, library.import_stages)
             recovery = pending.recovery
+            recovery.plan_removals(deleting, files)
+            for path in pending.candidates:
+                recovery.remember_file(path)
+            recovery.check_removals(mcc, mcc_root)
             destinations = recovery.shared_destinations(deleting, pending.unresolved) if deleting else {}
             if destinations:
                 with file_errors(library.archive):
@@ -1704,6 +1851,7 @@ def deletion_plan(library, deleting):
                 recovery.backups.update(stage.backups)
                 pending.kept.update(recovery.kept)
             yield db, pending
+            recovery.check_removals(mcc, mcc_root)
         rollback.pop_all()
         if stage:
             stage.committed = True
@@ -1733,7 +1881,10 @@ def remove_repairs(snapshot, deleting, registered=()):
             identity = file_identity(path)
             if not identity:
                 continue
-            if identity[1] != inode or path.resolve() != path or digest_file(path) != digest:
+            if path in recovery.deletion_checks and recovery.deletion_checks[path] != identity:
+                kept.add(path)
+                continue
+            if not same_number(path, identity[1], inode) or path.resolve() != path or digest_file(path) != digest:
                 if target.parent.name in deleting:
                     kept.add(path)
                 continue
@@ -1836,7 +1987,7 @@ def legacy_resolved(folder, records, recovery, referenced, parts=()):
         identity, actual = checked_copy(root / relative)
         if root / relative not in referenced and not identity:
             continue  # a verified publication without a committed entry was already removed
-        if actual != digest or (identity[1] != inode and not any(root / n == root / relative for n in recovery.healed)):
+        if actual != digest or (not same_number(root / relative, identity[1], inode) and not any(root / n == root / relative for n in recovery.healed)):
             return False
         if relative.startswith("files/") and not recovery.registered(root / relative, digest):
             return False
@@ -1997,11 +2148,11 @@ def discard_deletion(folder, recovery, phase, expected):
             current, actual = checked_copy(path)
             # A failed rollback may leave a published copy locked in place. If a later successful
             # retry now depends on it, preserve it and finish the old backup instead.
-            if current and current[1] == inode and actual == digest:
+            if current and same_number(path, current[1], inode) and actual == digest:
                 if repairs:
                     old, facts, damaged = repairs[0]
                     saved, found = checked_copy(backup)
-                    if root / old != path or not saved or found != damaged or saved[:4] != tuple(facts[:4]):
+                    if root / old != path or not saved or found != damaged or not same_after_rename(backup, saved, facts, 4):
                         continue
                 with duplicate_guard(recovery, digest, path) as survivor:
                     if survivor:
@@ -2011,7 +2162,7 @@ def discard_deletion(folder, recovery, phase, expected):
             if repairs and not file_identity(path) and file_identity(backup) and unchanged():
                 old, facts, damaged = repairs[0]
                 saved, found = checked_copy(backup)
-                if root / old == path and found == damaged and saved[:4] == tuple(facts[:4]):
+                if root / old == path and saved and found == damaged and same_after_rename(backup, saved, facts, 4):
                     restore_verified(backup, path, saved, damaged)
     if committed:
         if unchanged():
@@ -2072,12 +2223,13 @@ def discard_parts(root, db, recovered=None, *, unverified_images=None):
                     if not save_image_warnings(root, db, disputed, unverified_images):
                         continue
                     for relative, inode, digest, *_ in records:
-                        if relative in confirmed and confirmed[relative][1] == inode:
+                        if relative in confirmed and same_number(root / relative, confirmed[relative][1], inode):
                             remember_image_check(db, relative, confirmed[relative], digest)
                     db.commit()
                     if before != file_identity(journal) or read_marker(folder) != (phase, expected):
                         continue
                     verified_plan = True
+                remove_known_parts(root, db, folder.glob("*.whfm-part"), STAGED_PART)
                 retire(folder, phase)
                 continue
             recovery.index()
@@ -2142,7 +2294,7 @@ def discard_parts(root, db, recovered=None, *, unverified_images=None):
                     continue
                 if before:
                     journal.unlink()
-                if any(folder.glob("*.whfm-part")):
+                if remove_known_parts(root, db, folder.glob("*.whfm-part"), STAGED_PART):
                     write_marker(folder, "retired")
                     continue
                 retire(folder, phase)
@@ -2174,7 +2326,7 @@ def discard_parts(root, db, recovered=None, *, unverified_images=None):
                             current = file_identity(path, follow_symlinks=False)
                             if not current:
                                 continue
-                            if current[1] == identity and path.resolve() == path and path.is_file():
+                            if same_number(path, current[1], identity) and path.resolve() == path and path.is_file():
                                 if checked_copy(path) == (current, digest):
                                     removed = remove_checked(path, current, digest, check=lambda: (
                                         file_identity(journal) == before and read_marker(folder) == (phase, expected)))
@@ -2196,7 +2348,7 @@ def discard_parts(root, db, recovered=None, *, unverified_images=None):
                     # Older writers did not include image proofs in the catalog commit.
                     for relative, inode, digest, *_ in records:
                         verified = confirmed_images.get(relative)
-                        if verified and verified[1] == inode and root / relative in referenced:
+                        if verified and same_number(root / relative, verified[1], inode) and root / relative in referenced:
                             remember_image_check(db, relative, verified, digest)
                     db.commit()
             if (phase == "publish" and any(folder.glob("*.whfm-part"))
@@ -2515,7 +2667,7 @@ class Staging:
             current, actual = checked_copy(path)
             if not current:
                 return
-            if current[1] != identity or actual != digest:
+            if not same_number(path, current[1], identity) or actual != digest:
                 self.retry = True
                 self.unchecked.add(str(path))
                 raise LibraryError("delete_rollback" if self.publication == "delete" else "import_replaced", path=str(path))
@@ -2567,7 +2719,7 @@ class Staging:
         try:
             _, identity, digest = self.repairs[path]
             saved, actual = checked_copy(backup)
-            if (not saved or saved[:4] != tuple(identity[:4]) or actual != digest
+            if (not saved or not same_after_rename(backup, saved, identity, 4) or actual != digest
                     or path.resolve() != path or file_identity(path, follow_symlinks=False)):
                 self.retry = True
                 self.unchecked.add(str(backup))
@@ -2636,7 +2788,7 @@ class Staging:
                 with file_errors(path):
                     move_new(path, backup)
                 rollback.callback(self.restore, backup, path)
-                if backup.stat().st_ino != repair[1][1] or digest_file(backup) != repair[2]:
+                if not same_number(backup, backup.stat().st_ino, repair[1][1]) or digest_file(backup) != repair[2]:
                     raise LibraryError("import_expired")
             elif path.exists():
                 raise LibraryError("file_access", path=str(path))

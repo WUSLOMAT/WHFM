@@ -1,9 +1,11 @@
 """Public WHFM gallery. Only the configured GitHub release supplies catalog and assets."""
 
+from base64 import b64encode
 from collections import OrderedDict
 from contextlib import contextmanager, suppress
 import hashlib
 from http.client import HTTPException
+from io import BytesIO
 import json
 import re
 import tempfile
@@ -15,7 +17,7 @@ import uuid
 
 from . import package, sharing, updates
 from .games import GAMES
-from .library import LibraryError
+from .library import LibraryError, MAP_NAMES
 
 # Chosen at publication, independently of the program's latest release.
 GALLERY_REPOSITORY = "WUSLOMAT/WHFM"
@@ -23,6 +25,8 @@ MAX_CATALOG = 2 * 1024 * 1024
 MAX_LABELS = 64 * 1024
 MAX_THUMBNAIL = 256 * 1024
 CACHED_THUMBNAILS = 64  # At most 16 MiB of verified WebP bytes per library.
+MAX_DETAIL = 2 * 1024 * 1024
+ZIP_CACHE = 32 * 1024 * 1024
 CATALOG_SECONDS = 5 * 60
 MAX_ASSET = 2 * 1024 ** 3 - 1
 ITEM_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}")
@@ -138,6 +142,8 @@ class Gallery:
         self.cached = None
         self.thumbnails = OrderedDict()
         self.session = None
+        self.zips = OrderedDict()
+        self.zip_locks = {}
         self.items = {}
         self.labels = {}
         self.collection_images = {}
@@ -148,6 +154,8 @@ class Gallery:
     def _clear(self):
         self.generation += 1
         self.session = None
+        self.zips.clear()
+        self.zip_locks.clear()
         self.items = {}
         self.labels = {}
         self.collection_images = {}
@@ -230,6 +238,8 @@ class Gallery:
             self.latest_visit = visit
             if self.session is None or self.items != by_id or self.labels != labels or self.collection_images != images:
                 self.session = uuid.uuid4().hex
+                self.zips.clear()
+                self.zip_locks.clear()
                 self.items = by_id
                 self.labels = labels
                 self.collection_images = images
@@ -287,12 +297,84 @@ class Gallery:
                 self.thumbnails.popitem(last=False)
         return data
 
-    def download(self, item, check):
-        length = item["size"]
-        sharing.check_space(tempfile.gettempdir(), length)
+    def detail(self, identifier, digest, session):
+        if not session:
+            raise LibraryError("gallery_changed")
+        item = self.item(identifier, digest, session, None)
+        if not small_variant(item):
+            raise LibraryError("invalid_request")
+
+        def check():
+            if self.session != session:
+                raise LibraryError("gallery_changed")
+
+        with self.download(item, check, memory=True) as stream:
+            manifest, files, _, archive = package.unpack(stream, lambda *_: None, check, single_variant=True)
+            with archive:
+                check_contents(item, manifest)
+                entry, = manifest["entries"]
+                meta = entry["metadata"]
+                fields = ("digest", "kind", "game", "name", "description", "author_field", "xuid",
+                          "map_id", "mode", "mode_text", "size", "variant_date")
+                metadata = {key: meta[key] for key in fields if key in meta}
+                metadata["map"] = MAP_NAMES.resolve(meta)
+                pictures = [b64encode(files[name].read()).decode("ascii") for name in entry["pictures"]]
         check()
-        with sharing.storage_errors():
-            stream = tempfile.TemporaryFile(prefix="whfm-gallery-")
+        return {"metadata": metadata, "pictures": pictures}
+
+    def download(self, item, check, *, memory=False):
+        # Only small variants from the current gallery visit are shared. Concurrent opens
+        # wait for this one ZIP, never for a different file or for a library lock.
+        check()
+        if not small_variant(item):
+            return self._download(item, check)
+        key = item["id"]
+        with self.lock:
+            session = self.session
+            current = self.items.get(key)
+            cacheable = (session and current and small_variant(current)
+                         and current["sha256"] == item["sha256"] and current["size"] == item["size"])
+            if cacheable:
+                gate = self.zip_locks.setdefault(key, threading.Lock())
+        if not cacheable:
+            return self._download(item, check, memory=memory)
+        with gate:
+            check()
+            with self.lock:
+                if session != self.session:
+                    raise LibraryError("gallery_changed")
+                if key in self.zips:
+                    return BytesIO(self.zips[key])
+            stream = self._download(item, check, memory=memory)
+            try:
+                if memory:
+                    data = stream.getvalue()
+                else:
+                    data = stream.read()
+                    stream.seek(0)
+                    if len(data) != item["size"] or hashlib.sha256(data).hexdigest() != item["sha256"]:
+                        raise LibraryError("gallery_changed")
+                check()
+                with self.lock:
+                    if session != self.session:
+                        raise LibraryError("gallery_changed")
+                    self.zips[key] = data
+                    while sum(map(len, self.zips.values())) > ZIP_CACHE:
+                        self.zips.popitem(last=False)
+                return stream
+            except BaseException:
+                stream.close()
+                raise
+
+    def _download(self, item, check, *, memory=False):
+        length = item["size"]
+        if memory:
+            stream = BytesIO()
+        else:
+            sharing.check_space(tempfile.gettempdir(), length)
+            check()
+            with sharing.storage_errors():
+                stream = tempfile.TemporaryFile(prefix="whfm-gallery-")
         context = updates.request_allowed.set(check)
         try:
             checksum = hashlib.sha256()
@@ -320,6 +402,10 @@ class Gallery:
             raise
         finally:
             updates.request_allowed.reset(context)
+
+
+def small_variant(item):
+    return item["kind"] in ("map", "gametype") and item["size"] <= MAX_DETAIL
 
 
 def check_contents(item, manifest):

@@ -87,6 +87,21 @@ class ShareTest(unittest.TestCase):
         self.assertEqual(len(data), package.preview["data_size"])
         return data
 
+    def test_a_pack_names_its_file(self):
+        from contextlib import closing
+        from whfm import sharing
+        for name, part in (("Halo 3 OG", "-Halo-3-OG"), ("Best: 1/2 <new>.", "-Best-1-2-new"), ("Карты №1", "-Карты-№1"), ("x" * 80, "-" + "x" * 60), ("?", "")):
+            with closing(sharing.prepare(self.library, selection=[self.ids["Castle"]], pack={"name": name})) as package:
+                self.assertEqual(package.filename, f"WHFM-Pack{part}-v1.zip")
+        self.assertEqual([sharing.in_filename(name) for name in ("a\u202eexe", "a\tb\x7f", " .. ")], ["a-exe", "a-b", ""])
+        server, url, post = self.sharing_server()
+        for name, header in (("Halo 3", 'attachment; filename="WHFM-Pack-Halo-3-v1.zip"'),
+                             ("Карты", "attachment; filename=\"WHFM.zip\"; filename*=UTF-8''WHFM-Pack-%D0%9A%D0%B0%D1%80%D1%82%D1%8B-v1.zip")):
+            preview = post("export/preview", selection=[self.ids["Castle"]], pack={"name": name})
+            link = post("export/link", id=preview["id"])
+            with urlopen(url + link["url"]) as response:
+                self.assertEqual(response.headers["Content-Disposition"], header)
+
     def test_export_never_includes_a_disputed_cover_from_memory_or_catalog(self):
         from unittest.mock import patch
         from whfm import sharing

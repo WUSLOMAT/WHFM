@@ -334,8 +334,25 @@ async function prepareExport(event) {
       body.operation_id = exportOperation.id;
     }
     const result = await api("export/preview", body);
-    if (request !== exportRequest) {
-      api("export/discard", {id: result.id, keepImages:session === exportSession && $("#share-dialog").open}).catch(() => {});
+    pending = false;
+    const active = () => request === exportRequest && session === exportSession &&
+      state.archive === body.archive && $("#share-dialog").open;
+    if (active()) {
+      try {
+        const latest = await api("state");
+        if (active() && latest.archive === body.archive) {
+          take(latest);
+          render();
+          if (detailKey && $("#detail-dialog").open) renderDetail();
+        }
+      } catch {
+        if (active()) toast(t("state_outdated"), true);
+      }
+    }
+    if (!active()) {
+      if (state.archive === body.archive) {
+        api("export/discard", {archive:body.archive, id:result.id, keepImages:session === exportSession && $("#share-dialog").open}).catch(() => {});
+      }
       return;
     }
     exportId = result.id;
@@ -558,7 +575,7 @@ async function prepareImport(galleryItem) {
     }
     preview.innerHTML = headline + packSummary(result) + importSummary(result) + `
       <p>${escapeHTML(sizes)}</p>
-      ${result.gallery_label ? `<div class="import-notice"><strong>${escapeHTML(t("import_keep_label"))}</strong> · ${escapeHTML(result.gallery_label.name)}${result.gallery_label.as_list ? " · " + escapeHTML(t("label_as_list")) : ""}<br>${escapeHTML(t("label_scope"))}</div>` : ""}
+      ${result.gallery_label ? `<div class="import-notice"><strong>${escapeHTML(t("import_keep_label"))}</strong> · ${escapeHTML(result.gallery_label.name)}${result.gallery_label.as_list ? " · " + escapeHTML(t("label_as_list")) : ""}</div>` : ""}
       ${result.pack?.history_added ? `<p class="import-notice">${escapeHTML(t("pack_history_added"))} (${result.pack.history_added})</p>` : ""}
       ${mcc ? `<div class="import-notice"><strong>${escapeHTML(t("import_mcc_films"))}</strong><ul>${mcc}</ul></div>` : ""}
       ${repaired ? `<div class="import-notice"><strong>${escapeHTML(t("import_repairs"))}</strong><ul>${repaired}</ul></div>` : ""}

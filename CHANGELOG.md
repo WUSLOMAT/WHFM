@@ -1,8 +1,16 @@
 # Changes
 
-## English
+0.32.0 opens gallery maps and game types with their pictures and details. Opening one with a ZIP of up to 2 MB downloads that ZIP. A variant you already have opens as your own entry. **×** clears the search, game and all other filters at once. **Delete from MCC** takes a whole list out of one profile after a preview of every map. A library on a FAT or exFAT drive can archive and import again. This was checked with simulated file IDs, not with a real drive. WHFM removes a leftover copy only after verifying that all its bytes match the start of an archived original. For pictures, the entire file must match. Anything else stays and is named. Pack ZIPs carry the name of the pack. Pictures for a gallery can be prepared from detail level 4. A picture filter no longer shows cards twice, and the label filter counts only what the view shows.
 
-0.31.16 offers to archive an original MCC map or game type without trailing data when only a padded or downloaded copy is available in the library. WHFM verifies the new copy before removing archive files that differ only by extra zero bytes. MCC files and archived download records stay intact.
+0.31.20 checks repaired originals and MCC availability during deletion. The prompt puts the warning about last copies first and names the game. A successful retry clears the previous warning for that operation. Details show verified residual files and use the selected source for size and Show file. Export previews refresh the original status. A delayed archive status preserves selection until the follow-up scan.
+
+0.31.19 protects originals returned during a library deletion. The prompt identifies verified copies left by a blocked cleanup. MCC archiving respects the selected source. A blocked first cleanup keeps the card selected. Export reports the current status of a repaired original.
+
+0.31.18 includes pending archive copies when protecting another game's last original and checking a deletion confirmation. A restored file requires a new confirmation. The Not archived filter includes originals still awaiting backup. The export can pick up a repaired file at its previous path.
+
+0.31.17 protects the original without trailing data during MCC cleanup and list switches. Finish a batch installation before archiving the new original. Retry a blocked cleanup from the library even after the MCC source is gone. Exports prefer the unpadded file and can find it if an older path was retired during export.
+
+0.31.16 offers to archive an original MCC map or game type without trailing data when only a padded or downloaded copy is available in the library. WHFM verifies the new copy before attempting to remove standard archive files that differ only by extra zero bytes. MCC files and archived download records stay intact.
 
 0.31.15 lets creators prepare separate gallery pictures for their own packs and gallery folders. Publishing the picture is a separate step. A missing folder picture falls back to the usual mosaic.
 

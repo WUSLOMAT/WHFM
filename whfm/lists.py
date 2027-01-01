@@ -10,7 +10,9 @@ removed and the new ones missing:
 4. The new ones get their names.
 
 Before the first removal and before each new name the folders are read once more: when MCC or another WHFM changed something
-there meanwhile, it stops."""
+there meanwhile, it stops.
+
+Taking a list out of a profile is the same with nothing new: step three alone, for everything of the list that lies there."""
 
 from contextlib import ExitStack
 import hashlib
@@ -119,7 +121,9 @@ def original_bytes(item):
 
 
 def make_plan(library, label_id, profile, from_id=None):
-    """What installing the list label_id (or, with from_id, switching from that list to it) would do in this profile now."""
+    """What installing the list label_id (or, with from_id, switching from that list to it) would do in this profile now.
+    Without label_id: what taking the list from_id out of the profile would do."""
+    from .library import plain_source
     if Path(str(profile)).name != profile:
         raise library.error("select_profile")
     root = Path(library.config["mcc_root"]).expanduser().resolve()
@@ -140,11 +144,11 @@ def make_plan(library, label_id, profile, from_id=None):
             there.setdefault(source["metadata"]["digest"], []).append(source)
     coming, leaving, staying, problems = [], [], [], []
     with library.db() as db:
-        target, start = library.label(db, label_id), library.label(db, from_id) if from_id else None
+        target, start = library.label(db, label_id) if label_id else None, library.label(db, from_id) if from_id else None
         if db.execute("SELECT 1 FROM plain_labels WHERE label_id IN (?, ?)", (label_id, from_id)).fetchone():
             raise library.error("not_list")
-        wanted = members(library, db, label_id)
-        if not wanted:
+        wanted = members(library, db, label_id) if target else []
+        if target and not wanted:
             raise library.error("list_empty")
         wanted_ids = {entry["id"] for entry in wanted}
         for entry in wanted:
@@ -171,7 +175,10 @@ def make_plan(library, label_id, profile, from_id=None):
                 continue
             item = {"id": entry["id"], "name": name_of(entry), "game": json.loads(entry["metadata"]).get("game", "Halo3"), "digest": entry["digest"],
                     "files": source_files(there[entry["digest"]])}
-            if not library.holds(db, entry["id"]):
+            # A matching download cannot stand in for the only original without a trailer.
+            item["plain"] = [s["metadata"]["raw_digest"] for s in there[entry["digest"]] if plain_source(s)]
+            if not library.holds(db, entry["id"]) or any(
+                    not library.holds(db, entry["id"], required_raw=raw) for raw in set(item["plain"])):
                 problems.append({"name": item["name"], "reason": "not_held"})
             leaving.append(item)
     if leaving:
@@ -194,7 +201,7 @@ def make_plan(library, label_id, profile, from_id=None):
         known = {path for digest in {item["digest"] for item in staying + leaving if item["game"] == game} for path in [source["path"] for source in there[digest]]}
         places.append({"game": game, "used": used, "after": after, "limit": limit, "missing": max(0, after - limit) if limit and after > used else 0,
                        "others": used - len(known)})
-    plan = {"label_id": label_id, "from_id": from_id, "name": target["name"], "from_name": start["name"] if start else "", "profile": profile, "coming": coming, "leaving": leaving, "staying": staying, "problems": problems, "places": places}
+    plan = {"label_id": label_id, "from_id": from_id, "name": target["name"] if target else "", "from_name": start["name"] if start else "", "profile": profile, "coming": coming, "leaving": leaving, "staying": staying, "problems": problems, "places": places}
     plan["seen"] = {path: facts for place in places for path, facts in seen[place["game"]].items()}
     facts = [str(library.archive), str(root), plan]
     plan["token"] = hashlib.sha256(json.dumps(facts, sort_keys=True).encode()).hexdigest()
@@ -294,7 +301,10 @@ def remove(library, item, root, check_ready, protect):
             facts = path.lstat()
             with ExitStack() as held:
                 with library.db() as db:
-                    saved = library.held_archive_copy(db, item["id"], held)
+                    if raw_digest in item["plain"]:
+                        saved = library.held_archive_copy(db, item["id"], held, raw_digest)
+                    else:
+                        saved = library.held_archive_copy(db, item["id"], held)
                     if not saved:
                         raise library.error("not_held")
                     protect(db, item, *saved)
@@ -459,6 +469,12 @@ def remember_list(library, root, plan, copies, unchanged, originals):
     key = str(root), plan["profile"]
     verify_staying(plan)  # Keep the full reads outside the write transaction.
     verify_originals()
+    if not plan["label_id"]:
+        # Another list remembered for this profile is still there.
+        with library.db() as db:
+            db.execute("DELETE FROM installed_lists WHERE mcc_root=? AND profile=? AND label_id=?", (*key, plan["from_id"]))
+            validate()
+        return
     with library.db() as db:
         db.execute("BEGIN IMMEDIATE")
         previous = db.execute("SELECT label_id, installed_at FROM installed_lists WHERE mcc_root=? AND profile=?", key).fetchone()

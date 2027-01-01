@@ -17,10 +17,12 @@ function openPackView(name, filter = "all") {
   window.scrollTo(0, 0);
 }
 
-function packLabel(pack) {
-  const identity = pack.source_id ? " · #" + pack.source_id.slice(0, 10) : "";
-  return `${pack.name} · ${t("pack_version", {version: pack.version})}${identity}`;
+// The code tells packs of one name apart. Otherwise it is a detail for level 5.
+function packCode(pack) {
+  const needed = shown(5) || state.packs?.some(other => other.source_id !== pack.source_id && other.name === pack.name);
+  return pack.source_id && needed ? " · #" + pack.source_id.slice(0, 10) : "";
 }
+function packLabel(pack) { return `${pack.name} · ${t("pack_version", {version: pack.version})}${packCode(pack)}`; }
 
 function packContents(pack) {
   return pack.versions.map((edition, index) => {
@@ -41,13 +43,13 @@ function localPackCard(pack) {
   const own = pack.owned;
   const version = t("pack_version", {version: pack.version});
   return `<article class="pack-card" data-local-pack="${escapeHTML(pack.id)}">
-    <span class="muted">${escapeHTML(t(own ? "pack_owned" : "pack_received"))} · ${escapeHTML(version)} · #${escapeHTML(pack.source_id.slice(0, 10))}</span>
+    <span class="muted">${escapeHTML(t(own ? "pack_owned" : "pack_received"))} · ${escapeHTML(version + packCode(pack))}</span>
     <h2><bdi>${escapeHTML(pack.name)}</bdi></h2>
     ${packContents(pack)}
     <div class="settings-buttons">
       <button class="button secondary small pack-edit" type="button">${escapeHTML(t(own ? "pack_edit" : "pack_copy"))}</button>
-      ${own ? `<button class="button secondary small pack-picture" type="button">${escapeHTML(t("gallery_picture"))}</button>` : ""}
-      <button class="text-button danger pack-remove" type="button">${escapeHTML(t("pack_remove"))}</button>
+      ${own && shown(4) ? `<button class="button secondary small pack-picture" type="button">${escapeHTML(t("gallery_picture"))}</button>` : ""}
+      <button class="button secondary small pack-remove" type="button">${escapeHTML(t("pack_remove"))}</button>
       ${update && !own ? `<button class="button primary small" type="button" data-gallery-item="${escapeHTML(update.id)}">${escapeHTML(t("pack_update_available", {version: update.version}))}</button>` : ""}
     </div></article>`;
 }
@@ -56,7 +58,7 @@ function galleryCard(item) {
   const type = t({map:"map_variant", gametype:"game_type", film:"film", pack:"pack_single"}[item.kind]);
   const games = item.games.map(gameLabel).join(" · ");
   const version = t("pack_version", {version:item.version});
-  const label = [type, games.toLocaleUpperCase(lang)].filter(Boolean).join(" • ");
+  const label = [games.toLocaleUpperCase(lang), type].filter(Boolean).join(" • ");
   const hue = state.settings.tile_colors === "uniform" ? 100 : parseInt(item.sha256.slice(0, 2), 16) % 100 + 60;
   const description = item.description.startsWith(games + " · ") ? item.description.slice(games.length + 3) : item.description;
   const name = escapeHTML(item.name);
@@ -76,17 +78,6 @@ function galleryCard(item) {
   </article>`;
 }
 
-function showGalleryInfo(identifier) {
-  const item = galleryItems?.find(entry => entry.id === identifier);
-  if (!item || packView !== "gallery") return;
-  const type = t({map:"map_variant", gametype:"game_type", film:"film", pack:"pack_single"}[item.kind]);
-  $("#gallery-info-title").textContent = item.name;
-  $("#gallery-info-type").textContent = [type, ...item.games.map(gameLabel)].join(" · ");
-  $("#gallery-info-description").textContent = item.description;
-  $("#gallery-info-size").textContent = t("pack_version", {version:item.version}) + " · " + packageSize(item.size);
-  openWindow($("#gallery-info-dialog"));
-}
-
 function setPackFilter(select, options) {
   const value = select.value;
   select.replaceChildren(...options.map(([key, text]) => new Option(text, key)));
@@ -103,6 +94,9 @@ function renderPackList() {
   const query = $("#pack-search").value.trim().toLocaleLowerCase(lang);
   const type = online ? galleryKind : $("#pack-filter").value, game = $("#pack-game").value;
   const sub = online && type !== "all";
+  // Gallery categories and collections are navigation, like library folders.
+  // With search alone the native search field already has its own clear button.
+  $("#clear-pack-filters").hidden = ($("#pack-game").hidden || game === "all") && (online || type === "all");
   for (const button of $$("[data-gallery-kind], [data-pack-view]")) {
     const active = button.dataset.galleryKind ? online && button.dataset.galleryKind === type
       : button.dataset.packView === packView && !sub;
@@ -141,8 +135,10 @@ function renderPackList() {
   const status = $("#pack-status");
   status.textContent = "";
   if (online && galleryBusy) status.textContent = t("gallery_loading");
-  else if (online && galleryError) status.textContent = t(galleryError);
-  else if (online && galleryItems && !listing.found) status.textContent = t(items.length ? "empty_search_title" : "gallery_empty");
+  else if (online) {
+    const empty = galleryItems && !listing.found ? t(items.length ? "empty_search_title" : "gallery_empty") : "";
+    status.textContent = [galleryError && t(galleryError), empty].filter(Boolean).join(" ");
+  }
   else if (!online && !matches.length) status.textContent = t(items.length ? "empty_search_title" : "pack_empty");
   status.hidden = !status.textContent;
 }
@@ -171,6 +167,7 @@ function renderPackView() {
   const online = packView === "gallery";
   if (!online) $("#packs-title").textContent = t("my_packs");
   $("#pack-actions").hidden = online;
+  $("#gallery-folder-picture").hidden = !shown(4);  // for publishing a gallery
   $("#gallery-intro").hidden = !online || Boolean(galleryItems);
   $("#gallery-hint").textContent = t(galleryState?.configured ? "gallery_hint" : "gallery_unconfigured");
   $("#gallery-connect").hidden = !galleryState?.configured;
@@ -384,7 +381,7 @@ function showPackSettings() {
   const status = $("#pack-update-status");
   let key;
   if (pending) key = pending.phase === "unknown" ? "update_unconfirmed" : "updates_status_waiting";
-  else if (galleryState?.preference !== true) key = "updates_status_offline";
+  else if (galleryState?.preference !== true) key = "";  // the empty tick says it
   else if (galleryState.status === "unavailable") key = "updates_status_unavailable";
   else if (galleryState.status !== "available" && galleryState.status !== "current") key = "updates_status_waiting";
   else {
@@ -397,7 +394,7 @@ function showPackSettings() {
       key = newer ? "pack_updates_available" : "pack_updates_none";
     }
   }
-  const message = configured ? t(key) : "";
+  const message = configured && key ? t(key) : "";
   if (status.textContent !== message) status.textContent = message;
 }
 
@@ -455,6 +452,7 @@ async function loadGallery(automatic = false) {
   try {
     const result = await api("gallery/list", automatic ? {automatic:true} : {connect:true});
     if (!current()) return;
+    if (result.session !== gallerySession) $("#gallery-info-dialog").close();
     galleryItems = result.items;
     gallerySession = result.session;
     galleryCollections = result.collections || [];
@@ -500,7 +498,7 @@ function bindPacks() {
     const active = document.activeElement;
     if (narrow.matches === (row.firstElementChild === search)) return;
     if (narrow.matches) row.prepend(search);
-    else row.append(search);
+    else $("#clear-pack-filters").before(search);
     if (active === $("#pack-search")) active.focus({preventScroll:true});
   };
   arrangeSearch();
@@ -523,10 +521,19 @@ function bindPacks() {
   $("#pack-create").onclick = () => startPackExport();
   $("#pack-import").onclick = () => openSharing("import");
   $("#pack-filter").onchange = $("#pack-game").onchange = $("#pack-search").oninput = renderPackList;
+  $("#clear-pack-filters").onclick = () => {
+    $("#pack-search").value = "";
+    $("#pack-game").value = $("#pack-filter").value = "all";
+    renderPackList();
+    $("#pack-search").focus();
+  };
   $("#pack-list").onclick = event => {
-    const button = event.target.closest("button");
+    const button = event.target.closest("button") || event.target.closest(".gallery-card")?.querySelector(".gallery-info");
     if (!button || button.dataset.galleryCollection) return;
-    if (button.dataset.galleryInfo) return showGalleryInfo(button.dataset.galleryInfo);
+    if (button.dataset.galleryInfo) {
+      button.focus({preventScroll:true});
+      return showGalleryInfo(button.dataset.galleryInfo);
+    }
     if (button.dataset.galleryItem) return previewGalleryItem(button.dataset.galleryItem);
     if (button.dataset.packEntry) return openDetail("entry:" + button.dataset.packEntry);
     const pack = state.packs.find(item => item.id === button.closest("article").dataset.localPack);

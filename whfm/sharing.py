@@ -10,6 +10,7 @@ import json
 import sqlite3
 from pathlib import Path
 import tempfile
+import unicodedata
 from shutil import disk_usage
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED, ZIP_STORED
 
@@ -17,9 +18,9 @@ from PIL import Image
 
 from .films import HEADER_SIZE, parse_film
 from .games import FILM_HEADER, GAMES, film_digest, parse_game_film, parse_game_variant
-from .transfer import CHUNK, file_identity
+from .transfer import CHUNK, _identity, file_identity
 from .images import decode, encode, ImageError, target_size
-from .library import LibraryError
+from .library import LibraryError, plain_variant
 from . import packs
 from .parser import is_download
 
@@ -97,17 +98,34 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def read_file(root, relative, limit):
+class FileTooLarge(OSError):
+    pass
+
+
+def read_identified_file(root, relative, limit):
+    """Return bounded bytes and the identity of the archive path that supplied them."""
     path = root / relative
     if Path(relative).is_absolute() or not path.is_relative_to(root) or path.resolve() != path or not path.is_file():
         raise OSError("Not an ordinary library file")
-    size = path.stat().st_size
-    if size > limit:
-        raise OSError("File too large")
     with path.open("rb") as file:
+        opened = _identity(path, os.fstat(file.fileno()))
+        named = _identity(path, path.lstat())
+        # Windows can report different ctimes for the handle and path after a rename.
+        # Compare each identity to itself across the read and compare file IDs between them.
+        if opened[:2] != named[:2]:
+            raise OSError("File changed before reading")
+        size = opened[2]
+        if size > limit:
+            raise FileTooLarge("File too large")
         data = file.read(size + 1)
-    if len(data) != size:
-        raise OSError("File size changed")
+        if (len(data) != size or _identity(path, os.fstat(file.fileno())) != opened
+                or path.resolve() != path or _identity(path, path.lstat()) != named):
+            raise OSError("File changed while reading")
+    return data, named
+
+
+def read_file(root, relative, limit):
+    data, _ = read_identified_file(root, relative, limit)
     return data
 
 
@@ -131,13 +149,9 @@ def original(root, entry, rows, report):
             path = root / row["relative_path"]
             if path.parent != directory or path.suffix.lower() != SUFFIX[kind]:
                 continue
-            before = file_identity(path)
-            if before and before[2] > MAX_ORIGINAL:
-                too_large = True
-                continue
-            data = read_file(root, row["relative_path"], MAX_ORIGINAL)
+            data, before = read_identified_file(root, row["relative_path"], MAX_ORIGINAL)
             valid = digest(data) == row["raw_digest"]
-            if valid != row["present"]:
+            if valid != row.get("present"):
                 report(root, row, before, valid)
             if not valid:
                 reason = "damaged"
@@ -146,15 +160,21 @@ def original(root, entry, rows, report):
             if not meta or meta["digest"] != entry["digest"]:
                 reason = "unknown"
                 continue
-            if not meta["unknown_trailer"]:
+            if plain_variant(meta):
                 return data, None
+            if not meta["unknown_trailer"]:
+                if fallback is None or len(data) < len(fallback):
+                    fallback = data
+                continue
             plain = data[:meta["container_size"]]
             checked = inspect_original(plain, game, kind) if is_download(data) else None
             if checked and checked["digest"] == entry["digest"]:
-                if fallback is None:
+                if fallback is None or len(plain) < len(fallback):
                     fallback = plain
             else:
                 reason = "unknown"
+        except FileTooLarge:
+            too_large = True
         except OSError:
             continue
     return (fallback, None) if fallback is not None else (None, "too_large" if too_large else reason)
@@ -194,6 +214,12 @@ def protected_pictures(library):
         return None
 
 
+def in_filename(name):
+    """A pack's name as a part of a file name on every system: no reserved or invisible characters, no spaces, not too long."""
+    visible = "".join(" " if letter in '<>:"/\\|?*' or unicodedata.category(letter)[0] in "CZ" else letter for letter in unicodedata.normalize("NFC", name))
+    return "-".join(visible.split())[:60].strip("-.")
+
+
 class Package:
     """An immutable download once the preview is ready. Temporary files close on discard or server exit."""
 
@@ -228,7 +254,8 @@ class Package:
 
 
 class Writer:
-    def __init__(self, file, package, options, cache, progress, checked, protected):
+    def __init__(self, file, package, options, cache, progress, checked, protected, library=None):
+        self.library = library
         self.options, self.cache, self.progress = options, cache, progress
         self.jobs = []
         self.previews = []
@@ -376,6 +403,19 @@ class Writer:
                 checked, reason = self.film(root, entry, rows, file)
             else:
                 data, reason = original(root, entry, rows, self.checked)
+                if reason and self.library is not None:
+                    # The snapshot can predate an archive upgrade which has since retired this path.
+                    with self.library.lock:
+                        if root != self.library.archive:
+                            raise LibraryError("export_expired")
+                        with self.library.db() as db:
+                            current = [dict(row) for row in db.execute(
+                                """SELECT o.* FROM originals o JOIN entries e ON o.entry_id=e.id
+                                   WHERE e.id=? AND e.digest=?""", (key, entry["digest"]))]
+                        # The catalog has no current status. Report the result of reading each retried file,
+                        # including repairs at the same path.
+                        if current:
+                            data, reason = original(root, entry, current, self.checked)
                 if not reason:
                     checked = inspect_original(data, meta["game"], kind)
                     self.add(file, data)
@@ -484,7 +524,7 @@ class Writer:
             info = self.package.project.describe(self.preview, ids)
             self.manifest.update(format=5 if info["history"] else 4, pack=info)
             self.package.project.manifest = packs.signature(self.manifest)
-            self.package.filename = f"WHFM-Pack-v{info['version']}.zip"
+            self.package.filename = "-".join(filter(None, ("WHFM-Pack", in_filename(info["name"]), f"v{info['version']}.zip")))
         data = json.dumps(self.manifest, ensure_ascii=False, separators=(",", ":")).encode()
         if self.manifest["format"] == 1 and (large or self.preview["films"] or len(data) + self.total > MAX_PACKAGE):
             self.manifest["format"] = 2
@@ -530,7 +570,7 @@ def prepare(library, types=None, archive=None, *, selection=None, options=None, 
             package.project = project
             try:
                 with ZipFile(package.file, "w") as data:
-                    writer = Writer(data, package, options, cache, progress, library.original_checked, protected)
+                    writer = Writer(data, package, options, cache, progress, library.original_checked, protected, library)
                     writer.write(root, state, set(types or ()), None if selection is None else set(selection), large)
                 package.check_pictures(library, root)
                 size = package.preview["data_size"] = package.file.tell()

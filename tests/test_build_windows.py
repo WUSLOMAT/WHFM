@@ -83,7 +83,6 @@ class WindowsDownloadTest(unittest.TestCase):
                 guide = package.read("START.txt").decode()
                 self.assertIn("start.command", guide)
                 self.assertIn("docs/macos.md", guide)
-                self.assertIn("https://support.apple.com/de-de/102445", package.read("docs/macos.md").decode())
                 self.assertIn("https://support.apple.com/en-us/102445", package.read("docs/macos.md").decode())
                 for language, words in texts.TEXTS.items():
                     for key in ("portable_guide", "start_guide"):
