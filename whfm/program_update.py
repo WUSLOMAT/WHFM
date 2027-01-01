@@ -214,22 +214,22 @@ def run(command, check=nothing, *, seconds, env=None):
     with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
                           encoding="utf-8", errors="replace", **group) as child:
         until = time.monotonic() + seconds
-        while True:
-            try:
-                output, error = child.communicate(timeout=.2)
-                return child.returncode, output, error
-            except subprocess.TimeoutExpired:
+        try:
+            while True:
                 try:
+                    output, error = child.communicate(timeout=.2)
+                    return child.returncode, output, error
+                except subprocess.TimeoutExpired:
                     check()
                     if time.monotonic() > until:
                         raise TimeoutError(f"{command[0]} took too long")
-                except BaseException:
-                    if group:
-                        with suppress(ProcessLookupError):
-                            os.killpg(child.pid, signal.SIGKILL)
-                    child.kill()
-                    child.communicate()
-                    raise
+        except BaseException:  # also Ctrl+C
+            if group:
+                with suppress(ProcessLookupError):
+                    os.killpg(child.pid, signal.SIGKILL)
+            child.kill()
+            child.communicate()
+            raise
 
 
 def ask(language, text, button, check):
@@ -250,7 +250,14 @@ def starts(folder, check=nothing):
         code, _, error = run([str(folder / STARTER), "--help"], check, seconds=120, env=start_env())
     except OSError as problem:
         return str(problem)
-    return None if code == 0 else error.strip()[-600:] or f"{STARTER} --help: {code}"
+    return None if code == 0 else error.strip()[-2000:] or f"{STARTER} --help: {code}"
+
+
+def reason(text):
+    """The one line that says why, out of everything start.command or Python printed."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    general = ("docs/macos.md", "[y/N]", "WHFM macOS preview")
+    return ([line for line in lines if not any(part in line for part in general)] or lines or [""])[-1]
 
 
 def pillow_files(version):
@@ -286,14 +293,15 @@ def discard(environment, mark):
 
 
 def prepare_python(folder, confirm, check):
-    """A private environment as start.command makes it. The same Pillow comes from this copy and needs no network."""
+    """A private environment as start.command makes it. The same Pillow comes from this copy and needs no network.
+    Returns whether it was made now."""
     environment, mark = folder / ".venv", folder / UNFINISHED
     if mark.exists():
         discard(environment, mark)
         if mark.exists():
             raise LibraryError("program_python", detail=str(environment))
     if os.path.lexists(environment):
-        return  # from an earlier start of that copy; the test run decides
+        return False  # from an earlier start of that copy; the test run decides
     pin = PIN.fullmatch((folder / "requirements.txt").read_text(encoding="utf-8").strip())
     if not pin:
         raise LibraryError("program_python", detail="requirements.txt")
@@ -324,7 +332,7 @@ def prepare_python(folder, confirm, check):
             done([python, "-I", "-B", "-m", "pip", "--isolated", "--disable-pip-version-check", "--no-input", "install",
                   "--only-binary=:all:", f"Pillow=={pin[1]}"], 600)
             mark.unlink()
-            return
+            return True
         packages = Path(done([python, "-I", "-B", "-X", "utf8", "-c", "import sysconfig; print(sysconfig.get_path('platlib'))"], 60)).resolve()
         if not packages.is_relative_to(environment.resolve()):
             raise LibraryError("program_python", detail=str(packages))
@@ -333,6 +341,7 @@ def prepare_python(folder, confirm, check):
             (packages / path).parent.mkdir(parents=True, exist_ok=True)
             (packages / path).write_bytes(data)
         mark.unlink()
+        return True
     except BaseException:
         discard(environment, mark)  # start.command takes no half environment
         raise
@@ -398,10 +407,9 @@ class ProgramUpdate:
             self.show("idle")
         except LibraryError as error:
             values = dict(error.values)
-            lines = [line.strip() for line in str(values.get("detail", "")).splitlines() if line.strip()]
-            if len(lines) > 1:  # the output of a program: all of it in Terminal, its last line on the page
-                print("WHFM update:", *lines, sep="\n", file=sys.stderr, flush=True)
-                values["detail"] = lines[-1]
+            if "\n" in (detail := str(values.get("detail", "")).strip()):  # the output of a program: all of it in Terminal
+                print(f"WHFM update:\n{detail}", file=sys.stderr, flush=True)
+                values["detail"] = reason(detail)
             self.show("failed", error=error.code, values=values)
         except (OSError, HTTPException) as error:
             network = self.snapshot()["phase"] == "download"
@@ -423,7 +431,7 @@ class ProgramUpdate:
         offer, parent = self.offer, self.root.parent
         folder = parent / f"WHFM-{offer.version}"
         existing = "\n\n" + texts.text(language, "program_confirm_existing") if os.path.lexists(folder) else ""
-        answer = self.confirm(language, "program_confirm", "program_confirm_button", existing, size=f"{round(offer.size / 1024 ** 2)} {texts.text(language, 'unit_mb')}",
+        answer = self.confirm(language, "program_confirm", "program_confirm_button", existing, size=size_text(language, offer.size),
                               source=f"github.com/{updates.RELEASE_REPOSITORY}", path=str(folder))
         if answer is None:
             return
@@ -446,15 +454,20 @@ class ProgramUpdate:
             self.show("install")
 
         with storage_errors():
-            prepare_python(folder, pillow, self.check)
+            made = prepare_python(folder, pillow, self.check)
         problem = starts(folder, self.check)
         if problem is not None:
+            environment = folder / ".venv"
+            if not made:
+                raise LibraryError("program_environment", path=str(folder), detail=problem)  # Finder hides names with a dot
+            (folder / UNFINISHED).touch()
+            discard(environment, folder / UNFINISHED)
             raise LibraryError("program_python", detail=problem)
         check_folder(folder, files, self.check)
         self.check()
         with self.lock:
             self.prepared = Prepared(offer, folder, files)
-            self.state = {"phase": "ready", "version": offer.version, "folder": str(folder)}
+            self.state = {"phase": "ready", "version": offer.version, "folder": str(folder), "previous": str(self.root)}
 
     def install(self, stream, folder):
         """A folder that is already there stays as it is. It is taken only if it holds exactly this release."""
@@ -494,6 +507,13 @@ class ProgramUpdate:
             self.state = {**self.state, "phase": "restart"}
             self.restart = prepared
         return {"version": prepared.offer.version, "folder": str(prepared.folder), "previous": str(self.root)}
+
+
+def size_text(language, size):
+    """As the page shows it."""
+    unit, name = (1024 ** 2, "unit_mb") if size >= 1024 ** 2 else (1024, "unit_kb")
+    number = f"{size / unit:.1f}"
+    return f"{number if language == 'en' else number.replace('.', ',')} {texts.text(language, name)}"
 
 
 def fill(text, **values):
@@ -564,27 +584,38 @@ def note_previous(root=ROOT):
 
 
 def newer_copies(root=ROOT):
-    """What the notes lead to, each strictly newer than the one before."""
+    """What the notes lead to, each strictly newer than the one before, and the name of a copy that is not there any more."""
     found, version = [], updates.version_parts(__version__)
     while True:
         try:
             with (root / NOTE).open("rb") as stream:
                 name = stream.read(80).decode("ascii").strip()
         except (OSError, ValueError):
-            return found
-        root = root.parent / name if FOLDER.fullmatch(name) else root
+            return found, None
+        match = FOLDER.fullmatch(name)
+        if not match or updates.version_parts(match[1]) <= version:
+            return found, None
+        root = root.parent / name
         newer = release_folder(root)
-        if newer is None or newer <= version:
-            return found
+        if newer is None:
+            return found, root
         found.append(root)
         version = newer
 
 
 def open_newest(arguments, root=ROOT):
-    """The old starter opens the newest copy an update left beside it, if that one starts. Otherwise this version opens as always."""
-    for folder in reversed(newer_copies(root)):
-        if starts(folder) is not None:
-            continue
-        print(f"{folder.name} is installed next to this folder and opens now.\nFor this version run ./{STARTER} --this-version", flush=True)
-        with suppress(OSError):
-            execute(folder, arguments, start_env())
+    """The old starter opens the newest copy an update left beside it, if that one starts. Otherwise this version opens as always
+    and Terminal says why."""
+    copies, missing = newer_copies(root)
+    problems = [f"{missing} is missing or incomplete."] if missing else []
+    for folder in reversed(copies):
+        problem = starts(folder)
+        if problem is None:
+            print(f"{folder.name} is installed next to this folder and opens now.\nFor this version run ./{STARTER} --this-version", flush=True)
+            try:
+                return execute(folder, arguments, start_env())
+            except OSError as error:
+                problem = str(error)
+        problems.append(f"{folder} cannot start. {reason(problem)}")
+    if problems:
+        print(*problems, f"Opening WHFM {__version__} instead.", sep="\n", file=sys.stderr, flush=True)

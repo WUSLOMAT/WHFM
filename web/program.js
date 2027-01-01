@@ -1,8 +1,17 @@
 // The update that WHFM installs itself after start.command on macOS. The Windows app has its own window for this.
 // The page asks for it and shows how far it is. macOS asks for the confirmation, see whfm/program_update.py.
-let programState = {phase: "off"}, programRead = 0, programTimer, programRestart = null, programAsking = false;
+let programState = {phase: "unknown"}, programRead = 0, programTimer, programRestart = null, programAsking = false;
 const programChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("whfm-program") : null;
 const programAnswers = new Map();
+// Each open tab holds a lock of its own, so that one that restarts WHFM knows how many answers to wait for.
+if (navigator.locks) navigator.locks.request("whfm-tab-" + crypto.randomUUID(), () => new Promise(() => {}));
+// From the start, whatever the first request says: a tab with open texts must be able to say so.
+if (programChannel) programChannel.onmessage = ({data}) => {
+  const own = typeof desktopCloseState === "function" ? desktopCloseState() : "ready";
+  if (data.ask) programChannel.postMessage({answer: data.ask, state: own});
+  else if (data.answer) programAnswers.get(data.answer)?.push(data.state);
+  else if (data.restart && own === "ready") waitForProgram(data.restart);
+};
 
 function programActive() { return ["confirm", "download", "install", "restart"].includes(programState.phase); }
 
@@ -10,14 +19,15 @@ function renderProgram(release) {
   const {phase, version} = programState;
   const done = phase === "ready" && (!release || release.version === version), active = programActive() || programRestart !== null;
   const size = release?.download_size, failed = phase === "failed" && !active && (!release || release.version === version);
-  const offered = release && !active && !done && !["off", "unavailable"].includes(phase) && !desktopOffline &&
+  const offered = release && !active && !done && !["unknown", "off", "unavailable"].includes(phase) && !desktopOffline &&
     !pendingPreferences.has(false) && wantedUpdateChoice === undefined &&
     Number.isSafeInteger(size) && size > 0 && size <= 256 * 1024 * 1024;
   const working = active && phase !== "restart" && programRestart === null;
   const text = programRestart !== null ? programRestart
     : phase === "download" ? t("program_phase_download", {percent: Math.floor(100 * programState.count / programState.total)})
     : active || done ? t("program_phase_" + phase, {version})
-    : failed ? errorText(programState.error, programState.values) : "";
+    : failed ? errorText(programState.error, programState.values)
+    : release && phase === "unavailable" ? t("program_phase_unavailable") : "";
   const shown = {install: offered, size: offered, status: !!text, progress: phase === "download", cancel: working, restart: done && !active};
   for (const box of $$(".program-update")) {
     for (const part of $$("[data-program]", box)) {
@@ -35,16 +45,23 @@ function renderProgram(release) {
   return active || done ? "busy" : failed ? "failed" : "";
 }
 
+async function askProgram() {
+  const response = await fetch("/api/program", {cache: "no-store", signal: AbortSignal.timeout(5000)});
+  if (!response.ok) throw new Error(response.status);
+  return response.json();
+}
+
 async function readProgram() {
   clearTimeout(programTimer);
   const read = ++programRead;
   try {
-    const snapshot = await api("program");
+    const snapshot = await askProgram();
     if (read !== programRead || programRestart !== null) return;
     programState = snapshot;
     renderUpdates();
   } catch { /* The next request shows whether the service is there again. */ }
-  if (read === programRead && programState.phase !== "off" && !document.hidden) programTimer = setTimeout(readProgram, programActive() ? 500 : 30_000);
+  if (read === programRead && programState.phase !== "off" && !document.hidden)
+    programTimer = setTimeout(readProgram, programActive() ? 500 : programState.phase === "unknown" ? 2000 : 30_000);
 }
 
 async function programAction(action, values = {}) {
@@ -67,11 +84,14 @@ async function programReady() {
   if (own !== "ready") return false;
   if (!programChannel) return true;
   const id = crypto.randomUUID(), answers = [];
+  const tabs = navigator.locks ? (await navigator.locks.query()).held.filter(lock => lock.name.startsWith("whfm-tab-")).length - 1 : Infinity;
   programAnswers.set(id, answers);
   programChannel.postMessage({ask: id});
-  await new Promise(done => setTimeout(done, 700));
+  // A tab the browser has put to sleep does not answer. It keeps its texts, so it does not hold up the restart.
+  for (const until = Date.now() + (tabs === Infinity ? 700 : 3000); answers.length < tabs && Date.now() < until;)
+    await new Promise(done => setTimeout(done, 50));
   programAnswers.delete(id);
-  return answers.every(answer => answer === "ready");
+  return answers.every(answer => answer === "ready") && desktopCloseState() === "ready";  // also what was typed meanwhile
 }
 
 async function restartProgram() {
@@ -80,9 +100,15 @@ async function restartProgram() {
   renderUpdates();
   try {
     if (!await programReady()) { toast(t("program_restart_open"), true); return; }
-    const answer = await api("program/restart", {});
-    programChannel?.postMessage({restart: answer});
-    await waitForProgram(answer);
+    const next = {version: programState.version, previous: programState.previous};
+    try {
+      await api("program/restart", {}, false, AbortSignal.timeout(15_000));
+    } catch (error) {
+      // An answer can get lost after WHFM accepted. Only a service that still says "ready" has not.
+      if (!error.unanswered || (await askProgram().catch(() => null))?.phase === "ready") throw error;
+    }
+    programChannel?.postMessage({restart: next});
+    await waitForProgram(next);
   } catch (error) {
     toast(error.message, true);
     await readProgram();
@@ -107,22 +133,17 @@ async function waitForProgram({version, previous}) {
     await new Promise(done => setTimeout(done, late ? 3000 : 500));
     try {
       // Until it ends, the old service says "restart". Then the new version answers, or the old one again with the reason.
-      const answer = await (await fetch("/api/program", {cache: "no-store"})).json();
-      if (answer.phase !== "restart") return location.reload();
+      if ((await askProgram()).phase !== "restart") return location.reload();
     } catch { /* not there yet */ }
   }
 }
 
 async function startProgram() {
   if (window.whfmDesktop) return;
-  await readProgram();
-  if (programState.phase === "off") return;
   const actions = {install: () => programAction("start", {language: lang}), cancel: () => programAction("cancel"), restart: restartProgram};
   for (const [name, action] of Object.entries(actions)) for (const button of $$(`[data-program=${name}]`)) button.onclick = action;
-  if (programChannel) programChannel.onmessage = ({data}) => {
-    if (data.ask) programChannel.postMessage({answer: data.ask, state: desktopCloseState()});
-    else if (data.answer) programAnswers.get(data.answer)?.push(data.state);
-    else if (data.restart && desktopCloseState() === "ready") waitForProgram(data.restart);
-  };
-  document.addEventListener("visibilitychange", () => { if (!document.hidden && programRestart === null) readProgram(); });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && programRestart === null && programState.phase !== "off") readProgram();
+  });
+  await readProgram();
 }

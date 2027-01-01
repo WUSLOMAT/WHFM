@@ -139,8 +139,8 @@ class UpdateConsentTest(unittest.TestCase):
         self.library = Library(self.root)
         self.addCleanup(self.library.close)
 
-    def serve(self):
-        server = Server(("127.0.0.1", 0), self.library)
+    def serve(self, port=0):
+        server = Server(("127.0.0.1", port), self.library)
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -160,6 +160,74 @@ class UpdateConsentTest(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline)
             time.sleep(.01)
 
+    def permission(self, server, packs=False):
+        key, status = ("check_pack_updates", "gallery/status") if packs else ("check_updates", "updates")
+        snapshot = self.api(server, status)
+        return {key: True, "service": snapshot["service"], key + "_epoch": snapshot["epoch"]}
+
+    def test_an_explicit_no_invalidates_delayed_permissions_for_its_source_only(self):
+        server = self.serve()
+        program = server.updates.fetch = mock.Mock(return_value=None)
+        packs = server.pack_updates.fetch = mock.Mock(return_value=[])
+        for is_pack, key, fetch in ((False, "check_updates", program), (True, "check_pack_updates", packs)):
+            with self.subTest(key=key):
+                old = self.permission(server, is_pack)
+                other = self.permission(server, not is_pack)
+                self.api(server, "settings", {key: False})
+                previous = self.permission(server, is_pack)
+                saved = self.api(server, "settings", {key: False})  # even a repeated refusal supersedes an old yes
+                current = self.permission(server, is_pack)
+                self.assertEqual(current[key + "_epoch"], saved[key + "_epoch"])
+                self.assertEqual(other, self.permission(server, not is_pack))
+                for stale in (old, previous, {key: True}, {**current, "service": "previous"},
+                              {**current, key + "_epoch": True}):
+                    with self.assertRaises(HTTPError) as caught:
+                        self.api(server, "settings", stale)
+                    with caught.exception as response:
+                        self.assertEqual(json.load(response)["error"], "update_changed")
+                self.assertIs(json.loads(self.library.config_file.read_text(encoding="utf-8"))[key], False)
+                fetch.assert_not_called()
+                self.api(server, "settings", current)
+                self.wait_for(lambda: not server.update_checks[key].running)
+                fetch.assert_called_once()
+
+    def test_disable_stops_both_checks_while_waiting_for_the_library_and_releases_on_error(self):
+        server = self.serve()
+        checks = (server.updates, server.pack_updates)
+        for checker in checks:
+            checker.fetch = mock.Mock(return_value=None)
+        self.api(server, "settings", {**self.permission(server), **self.permission(server, True)})
+        self.wait_for(lambda: not any(checker.running for checker in checks))
+        failures = []
+
+        def disable():
+            try:
+                self.api(server, "settings", {"check_updates": False, "check_pack_updates": False,
+                                               "never_lookup": False})  # missing creator permission
+            except HTTPError as error:
+                with error:
+                    failures.append(json.load(error)["error"])
+
+        with server.library_lock:
+            worker = threading.Thread(target=disable)
+            worker.start()
+            self.wait_for(lambda: all(checker.disabling for checker in checks))
+            for checker in checks:
+                checker.next_check = checker.next_wall = 0
+                checker.start_if_due()
+                checker.start_if_due("manual")
+                self.assertIsNone(checker.begin_manual_check())
+                self.assertFalse(checker.running)
+                checker.fetch.assert_called_once()
+        worker.join(5)
+        self.assertEqual(failures, ["creator_cancelled"])
+        self.wait_for(lambda: not any(checker.disabling for checker in checks))
+        for checker in checks:
+            self.assertTrue(checker.snapshot()["preference"])
+            checker.start_if_due()
+            self.wait_for(lambda: not checker.running)
+            self.assertEqual(checker.fetch.call_count, 2)
+
     def test_update_api_exposes_only_the_zip_size_after_consent(self):
         asset = github_zip()
         with mock.patch.object(updates, "__version__", "0.31.6"), mock.patch.object(updates, "RELEASE_REPOSITORY", REPOSITORY), \
@@ -169,7 +237,7 @@ class UpdateConsentTest(unittest.TestCase):
             server = self.serve()
             self.assertIsNone(self.api(server, "updates")["release"])
             send.assert_not_called()
-            self.api(server, "settings", {"check_updates": True})
+            self.api(server, "settings", self.permission(server))
             server.service_actions()
             self.wait_for(lambda: server.updates.snapshot()["status"] == "available")
             self.assertEqual(self.api(server, "updates")["release"], {**RELEASE, "download_size": asset["size"]})
@@ -199,7 +267,7 @@ class UpdateConsentTest(unittest.TestCase):
             with self.assertRaises(HTTPError):
                 self.api(server, "settings", {"check_updates": "true"})
             self.assertFalse(self.api(server, "updates")["preference"])
-            self.api(server, "settings", {"check_updates": True})
+            self.api(server, "settings", self.permission(server))
             server.service_actions()
             self.assertTrue(started.wait(3))
             server.service_actions()
@@ -207,7 +275,10 @@ class UpdateConsentTest(unittest.TestCase):
             self.api(server, "settings", {"check_updates": False})
             continue_request.set()
             self.wait_for(lambda: not server.updates.running)
-            self.assertEqual(self.api(server, "updates"), {"configured": True, "preference": False, "status": "offline", "release": None})
+            offline = self.api(server, "updates")
+            self.assertGreater(offline.pop("epoch"), 0)
+            self.assertEqual(offline.pop("service"), self.library.service)
+            self.assertEqual(offline, {"configured": True, "preference": False, "status": "offline", "release": None})
             server.service_actions()
             fetch.assert_called_once()
             with mock.patch.object(updates, "latest_release", return_value=RELEASE) as restarted_fetch:
@@ -328,7 +399,7 @@ class UpdateConsentTest(unittest.TestCase):
             caught.exception.close()
         program.assert_not_called()
         packs.assert_not_called()
-        self.api(server, "settings", {"check_updates": True})
+        self.api(server, "settings", self.permission(server))
         self.wait_for(lambda: not server.updates.running)
         program.assert_called_once()
         request("program", "open")
@@ -347,7 +418,7 @@ class UpdateConsentTest(unittest.TestCase):
             self.assertTrue(self.api(server, "updates")["running"])
             request("program")
             request("program", "open")
-            self.api(server, "settings", {"check_pack_updates": True})
+            self.api(server, "settings", self.permission(server, True))
             self.wait_for(lambda: not server.pack_updates.running)
             request("packs")
             self.wait_for(lambda: not server.pack_updates.running)
@@ -368,6 +439,7 @@ class UpdateConsentTest(unittest.TestCase):
         checker = updates.UpdateCheck("Test/WHFM", True)
         checker.pause_for_disable()
         checker.configure(True)
+        checker.finish_disable()
         self.assertEqual(checker.snapshot()["status"], "unavailable")
         self.assertTrue(checker.snapshot()["preference"])
         self.assertGreater(checker.next_check, time.monotonic())
@@ -378,6 +450,118 @@ class UpdateConsentTest(unittest.TestCase):
             check.start_if_due()
             self.assertFalse(check.snapshot()["configured"])
             fetch.assert_not_called()
+
+    @unittest.skipUnless(os.environ.get("WHFM_BROWSER_TESTS") == "1", "set WHFM_BROWSER_TESTS=1 for the update dialog test")
+    def test_a_delayed_browser_choice_cannot_undo_a_second_windows_refusal(self):
+        from playwright.sync_api import sync_playwright
+        server = self.serve()
+        program = server.updates.fetch = mock.Mock(return_value=None)
+        packs = server.pack_updates.fetch = mock.Mock(return_value=[])
+        url = f"http://127.0.0.1:{server.server_port}"
+        with sync_playwright() as playwright:
+            edge = Path(os.environ.get("WHFM_TEST_BROWSER", r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"))
+            browser = playwright.chromium.launch(headless=True, **({"executable_path": str(edge)} if edge.is_file() else {}))
+            # A browser and the desktop app do not share a BroadcastChannel.
+            first, other = browser.new_page(), browser.new_page()
+            for page in (first, other):
+                page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(url + "/") else route.abort())
+                page.goto(url)
+                page.wait_for_function("updateState?.configured && galleryState?.configured")
+                page.click("#settings-button")
+                page.click("#tab-updates")
+                page.wait_for_function("!requestingChecks.size")
+            for key, status, fetch in (("check_updates", "updateState", program),
+                                       ("check_pack_updates", "galleryState", packs)):
+                box = f'input[name="{key}"]'
+                held = []
+                first.route("**/api/settings", lambda route: held.append(route))
+                with first.expect_request("**/api/settings"):
+                    first.focus(box)
+                    first.keyboard.press("Space")
+                first.wait_for_function("() => pendingPreferences.size === 1")
+                first.keyboard.press("Space")
+                self.assertTrue(first.is_checked(box))
+                self.assertEqual(first.evaluate("document.activeElement.name"), key)
+                other.check(box)
+                other.wait_for_function(f"{status}.checked_at && !{status}.running")
+                other.uncheck(box)
+                other.wait_for_function(f"{status}.preference === false")
+                self.assertEqual(len(held), 1)
+                held[0].continue_()
+                first.unroute("**/api/settings")
+                first.wait_for_function(f"{status}.preference === false && !pendingPreferences.size")
+                self.assertFalse(first.is_checked(box))
+                self.assertEqual(first.evaluate("document.activeElement.name"), key)
+                self.assertEqual(first.inner_text("#settings-form .form-error"), first.evaluate("t('update_unconfirmed')"))
+                self.assertIs(self.library.config[key], False)
+                fetch.assert_called_once()
+                first.check(box)
+                first.wait_for_function(f"{status}.preference === true && !pendingPreferences.size")
+                self.assertTrue(first.is_hidden("#settings-form .form-error"))
+                self.assertIs(self.library.config[key], True)
+            browser.close()
+
+    @unittest.skipUnless(os.environ.get("WHFM_BROWSER_TESTS") == "1", "set WHFM_BROWSER_TESTS=1 for the update dialog test")
+    def test_open_page_uses_the_service_that_reported_the_update_epoch(self):
+        from playwright.sync_api import sync_playwright
+        server = self.serve()
+        url = f"http://127.0.0.1:{server.server_port}"
+
+        def restart():
+            nonlocal server
+            port = server.server_port
+            server.shutdown()
+            server.server_close()
+            self.library.close()
+            self.library = Library(self.root)
+            self.addCleanup(self.library.close)
+            server = self.serve(port)
+            server.updates.fetch = mock.Mock(return_value=None)
+            server.pack_updates.fetch = mock.Mock(return_value=[])
+
+        with sync_playwright() as playwright:
+            edge = Path(os.environ.get("WHFM_TEST_BROWSER", r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"))
+            browser = playwright.chromium.launch(headless=True, **({"executable_path": str(edge)} if edge.is_file() else {}))
+            page = browser.new_page()
+            page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(url + "/") else route.abort())
+            page.goto(url)
+            page.wait_for_function("updateState?.configured && galleryState?.configured")
+            # The start-page prompt also uses the refreshed status without reloading the library view.
+            restart()
+            page.evaluate("readUpdateStatus()")
+            self.assertNotEqual(page.evaluate("state.service"), self.library.service)
+            page.click("#updates-enable")
+            page.wait_for_function("updateState.preference === true && !pendingPreferences.size", timeout=5000)
+            self.assertIs(self.library.config["check_updates"], True)
+            page.click("#settings-button")
+            page.click("#tab-updates")
+            page.uncheck("#update-settings input")
+            page.wait_for_function("updateState.preference === false && !pendingPreferences.size", timeout=5000)
+            page.click("#settings-dialog > .close-dialog")
+            for key, status, selector, endpoint in (("check_pack_updates", "galleryState", "#pack-update-settings input", "gallery/status"),
+                                                    ("check_updates", "updateState", "#update-settings input", "updates")):
+                # Restart at the same address with this single page still open.
+                restart()
+                page.click("#settings-button")
+                page.click("#tab-updates")
+                page.wait_for_function(f"service => {status}.service === service", arg=self.library.service, timeout=5000)
+                self.assertNotEqual(page.evaluate("state.service"), self.library.service)
+                page.check(selector)
+                page.wait_for_function(f"{status}.preference === true && !pendingPreferences.size", timeout=5000)
+                self.assertTrue(page.is_hidden("#settings-form .form-error"))
+                self.assertIs(self.library.config[key], True)
+                # The save reply must supply both values before a subsequent status read completes.
+                page.route("**/api/" + endpoint, lambda route: route.abort())
+                restart()
+                page.uncheck(selector)
+                page.wait_for_function(f"{status}.preference === false && !pendingPreferences.size", timeout=5000)
+                page.check(selector)
+                page.wait_for_function(f"{status}.preference === true && !pendingPreferences.size", timeout=5000)
+                self.assertIs(self.library.config[key], True)
+                self.assertTrue(page.is_hidden("#settings-form .form-error"))
+                page.unroute("**/api/" + endpoint)
+                page.click("#settings-dialog > .close-dialog")
+            browser.close()
 
     @unittest.skipUnless(os.environ.get("WHFM_BROWSER_TESTS") == "1", "set WHFM_BROWSER_TESTS=1 for the update dialog test")
     def test_browser_checks_program_and_pack_updates_separately_and_shows_local_time(self):
@@ -400,12 +584,16 @@ class UpdateConsentTest(unittest.TestCase):
             self.assertTrue(page.is_hidden("#pack-update-check-now"))
             program.assert_not_called()
             packs.assert_not_called()
-            page.check("#update-settings input")
+            page.focus("#update-settings input")
+            page.keyboard.press("Space")
             page.wait_for_function("updateState?.checked_at && !updateState.running")
+            self.assertEqual(page.evaluate("document.activeElement.name"), "check_updates")
             self.assertIn("Last checked", page.inner_text("#update-status"))
             self.assertTrue(page.is_hidden("#pack-update-check-now"))
-            page.check("#pack-update-settings input")
+            page.focus("#pack-update-settings input")
+            page.keyboard.press("Space")
             page.wait_for_function("galleryState?.checked_at && !galleryState.running")
+            self.assertEqual(page.evaluate("document.activeElement.name"), "check_pack_updates")
             page.click("#tab-design")
             page.click("#tab-updates")
             page.wait_for_function("!requestingChecks.size")
@@ -446,6 +634,7 @@ class UpdateConsentTest(unittest.TestCase):
             self.assertIn(RELEASE["version"], page.inner_text("#update-status"))
             self.assertTrue(page.is_disabled("#update-check-now"))
             self.assertIn("GitHub could not be checked", page.inner_text("#update-status"))
+            self.assertIn("Last successful check", page.inner_text("#update-status"))
             page.wait_for_selector('#update-check-now[aria-disabled=false]', timeout=12000)
             page.wait_for_selector('#pack-update-check-now[aria-disabled=false]', timeout=12000)
             self.assertEqual((program.call_count, packs.call_count), (3, 2))
@@ -460,9 +649,10 @@ class UpdateConsentTest(unittest.TestCase):
                     galleryState.checked_at = Date.now()/1000;
                     renderUpdates();
                     showPackSettings();
-                    const expected = date => t("update_checked_at", {time:date});
-                    return [$('#update-status').textContent.endsWith(expected(yesterday.toLocaleString(lang, {dateStyle:'medium',timeStyle:'short'}))),
-                      $('#pack-update-status').textContent.endsWith(expected(new Date(galleryState.checked_at*1000).toLocaleString(lang, {timeStyle:'short'}))),
+                    const time = yesterday.toLocaleString(lang, {dateStyle:'medium',timeStyle:'short'});
+                    const now = new Date(galleryState.checked_at*1000).toLocaleString(lang, {timeStyle:'short'});
+                    return [$('#update-status').textContent.endsWith(t("update_last_success", {time})),
+                      $('#pack-update-status').textContent.endsWith(t("update_checked_at", {time:now})),
                       $('#panel-updates').scrollWidth <= $('#panel-updates').clientWidth + 1,
                       $('#update-check-now').innerText === t('update_check_now')];
                 }""", language["code"])
@@ -472,6 +662,19 @@ class UpdateConsentTest(unittest.TestCase):
             self.assertTrue(page.is_hidden("#update-check-now"))
             self.assertEqual(page.inner_text("#update-status"), "")
             self.assertTrue(page.is_visible("#pack-update-check-now"))
+            # A second window changed libraries while this one was editing the settings.
+            page.click("#tab-mcc")
+            page.fill('[name="mcc_root"]', str(self.root / "unsaved"))
+            self.assertEqual(page.evaluate("desktopCloseState()"), "draft")
+            original = page.evaluate("state.archive")
+            self.api(server, "settings", {"archive_root": str(self.root / "another library")})
+            page.click("#tab-updates")
+            page.wait_for_function("!requestingChecks.size")
+            self.assertTrue(page.is_visible("#settings-dialog"))
+            self.assertEqual(page.inner_text("#settings-form .form-error"), page.evaluate("t('error_library_changed')"))
+            self.assertEqual(page.evaluate("state.archive"), original)
+            self.assertEqual(page.input_value('[name="mcc_root"]'), str(self.root / "unsaved"))
+            self.assertEqual(page.evaluate("desktopCloseState()"), "draft")
             browser.close()
 
     @unittest.skipUnless(os.environ.get("WHFM_BROWSER_TESTS") == "1", "set WHFM_BROWSER_TESTS=1 for the update dialog test")

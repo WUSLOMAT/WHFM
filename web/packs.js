@@ -375,7 +375,8 @@ function showPackSettings() {
   $("#pack-update-settings").hidden = !configured;
   showUpdateSources();
   const checkbox = $("#pack-update-settings input");
-  if (!checkbox.disabled) checkbox.checked = galleryState?.preference === true;
+  checkbox.checked = (wantedPackChoice ?? galleryState?.preference) === true;
+  checkbox.setAttribute("aria-disabled", String(wantedPackChoice !== undefined));
   const pending = pendingPreferences.get(true);
   checkbox.indeterminate = pending?.phase === "unknown";
   let key;
@@ -413,27 +414,6 @@ async function readGalleryStatus() {
   } catch { /* A missing status leaves the local pack list available. */ }
   if (request === galleryRequest && galleryState?.configured !== false && !document.hidden) {
     galleryTimer = setTimeout(readGalleryStatus, nextStatusDelay(true, galleryState));
-  }
-}
-
-async function setPackUpdates(checked) {
-  const checkbox = $("#pack-update-settings input");
-  checkbox.disabled = true;
-  const id = crypto.randomUUID();
-  announcePreference(true, "start", id, checked);
-  galleryRequest++;
-  clearTimeout(galleryTimer);
-  try {
-    take(await api("settings", {check_pack_updates:checked}));
-    announcePreference(true, "saved", id, checked);
-  } catch (error) {
-    announcePreference(true, "unknown", id, checked);
-    toast(error.message, true);
-  } finally {
-    checkbox.disabled = false;
-    showPackSettings();
-    if (packView) renderPackView();
-    await readGalleryStatus();
   }
 }
 
@@ -546,10 +526,9 @@ function bindPacks() {
   };
   $("#pack-name").oninput = () => { clearExport(true); updateExportChoices(); };
   $("#gallery-connect").onclick = () => loadGallery();
-  $("#pack-update-settings input").onchange = event => setPackUpdates(event.target.checked);
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) clearTimeout(galleryTimer);
-    else if (!$("#pack-update-settings input").disabled && galleryState?.configured !== false) readGalleryStatus();
+    else if (wantedPackChoice === undefined && galleryState?.configured !== false) readGalleryStatus();
   });
   readGalleryStatus();
 }

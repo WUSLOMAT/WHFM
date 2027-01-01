@@ -97,7 +97,7 @@ class UpdateCheck:
         self.preference = preference
         self.generation = 0
         self.started = self.completed = 0
-        self.disabling = False
+        self.disabling = 0
         self.running = False
         self.next_check = 0
         self.next_wall = 0
@@ -109,9 +109,6 @@ class UpdateCheck:
 
     def configure(self, preference):
         with self.lock:
-            if self.disabling and preference is True and self.preference is True and self.status == "waiting":
-                self.status = "unavailable"
-            self.disabling = False
             if preference != self.preference:
                 self.preference = preference
                 self.generation += 1
@@ -124,18 +121,28 @@ class UpdateCheck:
     def pause_for_disable(self):
         """Stop the worker before saving, keeping the confirmed preference and its schedule until the write succeeds."""
         with self.lock:
-            self.disabling = True
+            self.disabling += 1
             self.generation += 1
             tick, now = time.monotonic(), wall_time()
             if self.preference is True and (self.next_check <= tick or self.next_wall <= now):
                 self.next_check = tick + RETRY_INTERVAL
                 self.next_wall = now + RETRY_INTERVAL
 
+    def finish_disable(self):
+        with self.lock:
+            self.disabling -= 1
+            if not self.disabling and self.preference is True and self.status == "waiting":
+                self.status = "unavailable"
+
+    def can_enable(self, epoch):
+        with self.lock:
+            return not self.disabling and type(epoch) is int and epoch == self.generation
+
     def snapshot(self):
         with self.lock:
             status = self.status if self.preference is True else "offline"
             result = {"configured": self.repository is not None, "preference": self.preference,
-                      "status": status, "release": self.release}
+                      "status": status, "release": self.release, "epoch": self.generation}
             if self.preference is True:
                 result.update(checked_at=self.checked_at, running=self.running, failed=self.failed,
                               retry_after=max(0, self.manual_after - time.monotonic()))

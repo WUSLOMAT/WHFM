@@ -56,19 +56,19 @@ python3 -m venv .venv
 
 Open **start.command** again to restart. WHFM asks the default browser to open `http://127.0.0.1:5180`. Keep Terminal open. If the browser stays closed, copy the address printed by WHFM. For another free port, run `./start.command --port 5181`. A second start with the same port and settings reuses the service.
 
-Save your edits and wait for uploads, copies and downloads to finish. Closing the tab leaves the service running. Press **Control+C** in the original Terminal window to stop it. WHFM finishes file operations that are already running. Press **Control+C** again to stop at once.
+Save your edits and wait for uploads, copies and downloads to finish. Closing the tab leaves the service running. Press **Control+C** in the original Terminal window to stop the service. WHFM finishes file operations already in progress. Closing the Terminal window also lets those operations finish. To stop at once, press **Control+C** again.
 
 ## Update
 
-With **Settings → Updates → Check for program updates** on, the sidebar offers a new version. **Download and install update** opens a macOS dialog that names the version, its size, the source and the new folder. WHFM downloads the update ZIP only after you confirm in the macOS dialog. If the dialog is unavailable, use the release link.
+With **Settings → Updates → Check for program updates** on, the sidebar offers a new version. **Download and install update** opens a macOS dialog that names the version, its size, the source and the new folder. WHFM downloads the update ZIP only after you confirm in the macOS dialog. If macOS cannot show the confirmation dialog, WHFM tells you to use the release link for a manual update.
 
 After you confirm, WHFM asks GitHub for the release again and downloads its ZIP from `github.com/WUSLOMAT/WHFM`. The size and SHA-256 must match the values GitHub lists for that release. WHFM extracts the ZIP into a new folder next to the current one, such as `WHFM-0.35.1`. Your current folder keeps running and stays complete. An existing folder with that name is used only if its program files match the release exactly.
 
 The new copy gets its own `.venv`. If WHFM cannot reuse a verified copy of the required Pillow version, it asks before downloading Pillow from PyPI. WHFM checks the new launcher with `--help` before switching.
 
-Choose **Restart now** to switch. WHFM finishes running file operations, checks the program files in the new folder once more and then starts it in the same Terminal window with the same port, settings and library. If an operation did not finish cleanly or a file has changed, the current version starts again and shows the reason. If the new version stops while opening, Terminal shows the reason.
+Choose **Restart now** to switch. WHFM finishes running file operations, checks the program files in the new folder once more and then starts it in the same Terminal window with the same port, settings and library. If the update check fails before the service stops, WHFM stays open and reports the reason. If a file operation fails during shutdown or the final file check fails, the current version starts again and shows the reason. If the new version stops while opening, Terminal shows the reason.
 
-After a successful switch, the older **start.command** opens the newer copy next to it. To start the previous version, run `./start.command --this-version` in its folder.
+After a successful switch, the older **start.command** tries to open the newer copy next to it. If that copy is missing or fails the startup check, Terminal reports the folder and the reason and opens an earlier working copy. To open a specific copy directly, run `./start.command --this-version` in its folder.
 
 WHFM neither adds nor removes the quarantine mark that macOS uses for downloaded files. macOS may show another security prompt. The SHA-256 comparison verifies the ZIP against GitHub’s release metadata. It does not mean Apple has verified the software.
 

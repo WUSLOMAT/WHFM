@@ -2,7 +2,7 @@
 
 from email.message import Message
 import hashlib
-from io import BytesIO
+from io import BytesIO, StringIO
 import json
 import os
 from pathlib import Path
@@ -143,7 +143,7 @@ class InstallTest(UpdateFixture):
         with self.assertRaises(LibraryError):
             self.program.accept_restart()
         state = self.finish("de")
-        self.assertEqual(state, {"phase": "ready", "version": NEW, "folder": str(self.target)})
+        self.assertEqual(state, {"phase": "ready", "version": NEW, "folder": str(self.target), "previous": str(self.root)})
         self.assertEqual(self.files(self.target), {name: data.encode() for name, data in contents().items()})
         if os.name != "nt":
             self.assertTrue(os.access(self.target / "start.command", os.X_OK))
@@ -312,6 +312,32 @@ class InstallTest(UpdateFixture):
         self.assertEqual((state["phase"], state["error"], state["values"]), ("failed", "program_python", {"detail": "Install Python 3.14 or newer."}))
         with self.assertRaises(LibraryError):
             self.program.accept_restart()
+
+    def test_an_environment_that_cannot_be_used_is_named_with_its_reason(self):
+        printed = ("WHFM macOS preview. Use synthetic data only. Test home = /Users/x\nWHFM needs Pillow 12.3.0 with ImageCms and WebP.\n"
+                   "Set up .venv in the WHFM folder and download Pillow if needed? [y/N]\nSetup cancelled. See docs/macos.md for manual setup.\n")
+        self.starter = lambda folder: (1, "", printed)
+        environment = self.target / ".venv"
+
+        def there(made):
+            def prepare(folder, confirm, check):
+                environment.mkdir(exist_ok=True)
+                return made
+            return prepare
+        for made, error in ((False, "program_environment"), (True, "program_python")):
+            with self.subTest(made=made), mock.patch("sys.stderr", StringIO()) as terminal:
+                self.python.side_effect = there(made)
+                self.answers = [True]
+                state = self.finish()
+                detail = "WHFM needs Pillow 12.3.0 with ImageCms and WebP."
+                self.assertEqual((state["error"], state["values"]), (error, {"detail": detail, **({} if made else {"path": str(self.target)})}))
+                self.assertIn("Setup cancelled", terminal.getvalue())
+                self.assertEqual(environment.exists(), not made)  # only our own is cleared for the next try
+                self.assertFalse((self.target / program_update.UNFINISHED).exists())
+
+    def test_sizes_read_as_on_the_page(self):
+        for language, size, expected in (("en", 590_261, "576.4 KB"), ("de", 590_261, "576,4 KB"), ("de", 21_989_685, "21,0 MB"), ("fr", 21_989_685, "21,0 Mo")):
+            self.assertEqual(program_update.size_text(language, size), expected)
 
     def test_a_file_changed_after_the_check_stops_the_restart(self):
         self.finish()
@@ -515,8 +541,9 @@ class NewestCopyTest(UpdateFixture):
 
     def open(self, *arguments):
         self.executed.clear()
-        with mock.patch("sys.stdout"):
+        with mock.patch("sys.stdout"), mock.patch("sys.stderr", StringIO()) as terminal:
             program_update.open_newest(list(arguments), self.root)
+        self.terminal = terminal.getvalue()
         return [name for name, _, _ in self.executed]
 
     def test_a_running_copy_leaves_its_name_in_the_folder_it_came_from(self):
@@ -540,10 +567,13 @@ class NewestCopyTest(UpdateFixture):
     def test_only_a_newer_sibling_that_starts_is_opened(self):
         self.note(self.root, self.target.name)
         self.assertEqual(self.open(), [])  # deleted again
+        self.assertEqual(self.terminal.splitlines(), [f"{self.target} is missing or incomplete.", f"Opening WHFM {__version__} instead."])
         self.copy(self.target, NEW)
         self.assertEqual(self.open(), [self.target.name])
-        self.starter = lambda folder: (1, "", "no Python")
+        self.assertEqual(self.terminal, "")
+        self.starter = lambda folder: (1, "", "WHFM needs Python 3.14.\nSee docs/macos.md for setup.\n")
         self.assertEqual(self.open(), [])
+        self.assertEqual(self.terminal.splitlines(), [f"{self.target} cannot start. WHFM needs Python 3.14.", f"Opening WHFM {__version__} instead."])
         self.starter = lambda folder: (0, "", "")
         (self.target / "whfm/__init__.py").write_text('__version__ = "98.7.5"\n')
         self.assertEqual(self.open(), [])
@@ -656,6 +686,18 @@ class DialogTest(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 20)
         with self.assertRaises(TimeoutError):
             program_update.run([sys.executable, "-c", "import time; time.sleep(60)"], seconds=.3)
+        children, real = [], subprocess.Popen.communicate
+
+        def interrupted(child, *args, **options):
+            children.append(child)
+            if len(children) == 1:
+                raise KeyboardInterrupt
+            return real(child, *args, **options)
+        started = time.monotonic()
+        with mock.patch.object(subprocess.Popen, "communicate", interrupted), self.assertRaises(KeyboardInterrupt):
+            program_update.run([sys.executable, "-c", "import time; time.sleep(60)"], seconds=50)
+        self.assertIsNotNone(children[0].returncode)
+        self.assertLess(time.monotonic() - started, 20)
 
 
 class ServiceTest(unittest.TestCase):
@@ -766,7 +808,7 @@ class PageTest(ServiceTest):
         page = self.context.new_page()
         page.on("pageerror", lambda error: self.errors.append(str(error)))
         page.goto(self.url)
-        page.wait_for_function("programState.phase !== 'off' && !!state")
+        page.wait_for_function("!['unknown', 'off'].includes(programState.phase) && !!state")
         return page
 
     def show(self, page=None, **state):
@@ -822,8 +864,9 @@ class PageTest(ServiceTest):
         page.evaluate("release => { updateState.release = null; renderUpdates(); window.release = release; }", self.server.updates.release)
         self.assertEqual(self.visible(), {"status"})  # the reason is there before GitHub has answered again
         page.evaluate("updateState.release = window.release; renderUpdates()")
-        self.show(phase="unavailable", version=NEW)  # no dialog on this Mac: only the link is left
-        self.assertEqual(self.visible(), {"update-message", "update-release"})
+        self.show(phase="unavailable", version=NEW)  # no dialog on this Mac: the link is left, and a line that says so
+        self.assertEqual(self.visible(), {"status", "update-message", "update-release"})
+        self.assertIn("macOS", page.locator("#update-notice [data-program=status]").inner_text())
         self.show(phase="ready", version="98.7.5", folder="/old")  # a newer one came out since
         self.assertEqual(self.visible(), offer)
         self.show(phase="ready", version=NEW, folder="/new")
@@ -844,6 +887,100 @@ class PageTest(ServiceTest):
             page.evaluate("versionDrafts.clear()")
             self.page.evaluate("$('#toast').textContent = ''")
         self.assertFalse(self.server.stopping.is_set())
+        self.assertEqual(self.errors, [])
+
+    def second_tab_without_first_answer(self, recover=False):
+        page = self.context.new_page()
+        page.on("pageerror", lambda error: self.errors.append(str(error)))
+        lost = []
+
+        def lose(route):
+            if lost and recover:
+                return route.continue_()
+            lost.append(route.request.url)
+            route.abort()
+        page.route("**/api/program", lose)
+        page.goto(self.url)
+        page.wait_for_function("!!state && typeof desktopCloseState === 'function'")
+        page.wait_for_timeout(300)
+        self.assertTrue(lost)
+        return page
+
+    def test_a_tab_whose_first_request_failed_still_protects_its_texts(self):
+        other = self.second_tab_without_first_answer()
+        other.evaluate("versionDrafts.set('draft', {left: {changes: {}}})")
+        self.show(phase="ready", version=NEW, folder="/new")
+        self.page.locator("#update-notice [data-program=restart]").click()
+        self.page.wait_for_function("text => $('#toast').textContent === text", arg=texts.text("en", "program_restart_open"))
+        self.assertEqual(self.steps.calls, [])
+        other.evaluate("versionDrafts.clear()")
+        self.page.locator("#update-notice [data-program=restart]:enabled").click()
+        for page in (self.page, other):
+            page.wait_for_function("text => $('#update-notice [data-program=status]').textContent === text", arg=f"Starting WHFM {NEW}…")
+        self.assertEqual(self.steps.calls[0], "restart")
+
+    def test_a_failed_first_request_is_repeated(self):
+        other = self.second_tab_without_first_answer(recover=True)
+        other.locator("#update-notice [data-program=install]").wait_for(timeout=8000)
+        self.assertEqual(self.errors, [])
+
+    def test_a_first_request_that_hangs_is_repeated_too(self):
+        other, held = self.context.new_page(), []
+        other.route("**/api/program", lambda route: held.append(route) if not held else route.continue_())
+        other.goto(self.url)
+        other.locator("#update-notice [data-program=install]").wait_for(timeout=15_000)
+        self.assertEqual(len(held), 1)
+        other.unroute_all(behavior="ignoreErrors")
+
+    def test_a_text_begun_while_the_other_tabs_are_asked_counts(self):
+        other = self.tab()
+        other.evaluate("programChannel.onmessage = null")  # so that this tab waits
+        self.show(phase="ready", version=NEW, folder="/new")
+        self.page.locator("#update-notice [data-program=restart]").click()
+        self.page.evaluate("versionDrafts.set('draft', {left: {changes: {}}})")
+        self.page.wait_for_function("text => $('#toast').textContent === text", arg=texts.text("en", "program_restart_open"))
+        self.assertEqual(self.steps.calls, [])
+
+    def test_a_tab_asleep_does_not_hold_up_the_restart(self):
+        other = self.tab()
+        other.evaluate("programChannel.onmessage = null; versionDrafts.set('draft', {left: {changes: {}}})")
+        self.show(phase="ready", version=NEW, folder="/new")
+        started = time.monotonic()
+        self.page.locator("#update-notice [data-program=restart]").click()
+        self.page.wait_for_function("text => $('#update-notice [data-program=status]').textContent === text", arg=f"Starting WHFM {NEW}…")
+        self.assertGreater(time.monotonic() - started, 2.5)
+        self.assertTrue(other.evaluate("versionDrafts.has('draft')"))  # and keeps what it has
+
+    def test_a_status_request_that_hangs_does_not_hide_the_message(self):
+        self.show(phase="ready", version=NEW, folder="/new", previous="/Users/someone/WHFM-old")
+        self.page.evaluate("() => { const now = Date.now; Date.now = () => now() + (window.later || 0); }")
+        self.page.route("**/api/program", lambda route: None)
+        self.page.locator("#update-notice [data-program=restart]").click()
+        self.page.wait_for_function("text => $('#update-notice [data-program=status]').textContent === text", arg=f"Starting WHFM {NEW}…")
+        self.page.evaluate("window.later = 100000")
+        self.page.wait_for_function("$('#update-notice [data-program=status]').textContent.includes('/Users/someone/WHFM-old')", timeout=12_000)
+        self.page.unroute_all(behavior="ignoreErrors")
+
+    def test_a_lost_answer_to_the_restart_is_followed_up(self):
+        other = self.tab()
+        self.show(phase="ready", version=NEW, folder="/new")
+        sent = []
+
+        def lose(route):
+            sent.append(route.request.url)
+            if len(sent) > 1:
+                route.fetch()  # WHFM gets it, the page does not hear of it
+            route.abort()
+        self.page.route("**/api/program/restart", lose)
+        button = self.page.locator("#update-notice [data-program=restart]:enabled")
+        button.click()  # never arrived: everything stays as it is
+        self.page.wait_for_function("text => $('#toast').textContent === text", arg=texts.text("en", "error_network"))
+        self.assertEqual((self.steps.calls, self.visible()), ([], {"status", "restart"}))
+        self.assertFalse(other.locator("#settings-button").is_disabled())
+        button.click()
+        for page in (self.page, other):
+            page.wait_for_function("text => $('#update-notice [data-program=status]').textContent === text", arg=f"Starting WHFM {NEW}…")
+        self.assertEqual((len(sent), self.steps.calls[0]), (2, "restart"))
         self.assertEqual(self.errors, [])
 
     def test_a_running_transfer_is_named_and_then_the_restart_goes_on(self):
@@ -911,7 +1048,7 @@ class PageTest(ServiceTest):
         self.assertEqual(self.errors, [])
 
     def test_a_new_version_that_stays_silent_is_named_with_the_old_folder(self):
-        self.show(phase="ready", version=NEW, folder="/new")
+        self.show(phase="ready", version=NEW, folder="/new", previous="/Users/someone/WHFM-old")
         self.page.evaluate("() => { const now = Date.now; Date.now = () => now() * 1 + (window.later || 0); }")
         self.page.locator("#update-notice [data-program=restart]").click()
         self.page.wait_for_function("text => $('#update-notice [data-program=status]').textContent === text", arg=f"Starting WHFM {NEW}…")
@@ -1028,6 +1165,85 @@ app.serve = interrupted
         self.assertLess(time.monotonic() - started, 10)
         self.assertIn("Stopped.", output)
         self.assertNotIn("WORK DONE", output)
+
+    BUSY = """
+import signal
+release, real = threading.Event(), app.serve
+worker = threading.Thread(target=lambda: (release.wait(), Path(DONE).write_text("x")))
+def busy(server):
+    worker.start()
+    server.library.transfer.thread = worker
+    print("BUSY", flush=True)
+    real(server)
+app.serve = busy
+"""
+
+    def test_ctrl_c_after_restart_now_finishes_and_starts_no_new_version(self):
+        done = self.root / "done"
+        child, url = self.ready(self.BUSY.replace("DONE", repr(str(done))) + """
+def stop():
+    while not servers or not servers[0].stopping.is_set():
+        time.sleep(.05)
+    signal.raise_signal(signal.SIGINT)
+    release.set()
+import time
+servers, original = [], app.DesktopServer.attach
+def attach(server, library):
+    servers.append(server)
+    original(server, library)
+app.DesktopServer.attach = attach
+threading.Thread(target=stop, daemon=True).start()
+""")
+        with urlopen(Request(url + "/api/program/restart", b"{}", {"Content-Type": "application/json"}), timeout=10):
+            pass
+        output, error = child.communicate(timeout=20)
+        self.assertEqual((child.returncode, error), (0, ""))
+        self.assertTrue(done.exists())
+        self.assertNotIn("EXEC ", output)
+
+    @unittest.skipIf(os.name == "nt", "a Terminal window")
+    def test_a_closed_terminal_ends_as_cleanly_as_ctrl_c(self):
+        import signal
+        done = self.root / "done"
+        child, _ = self.ready(self.BUSY.replace("DONE", repr(str(done))) + """
+def free():
+    while signal.getsignal(signal.SIGINT) is not app.stop_now:
+        time.sleep(.05)
+    time.sleep(.5)
+    release.set()
+import time
+threading.Thread(target=free, daemon=True).start()
+""")
+        while self.read_line(child) != "BUSY\n":
+            pass
+        child.stdout.close()  # nobody reads any more
+        child.stdout = open(os.devnull)
+        child.send_signal(signal.SIGHUP)
+        time.sleep(.2)
+        child.send_signal(signal.SIGHUP)  # Terminal and the system both send one
+        self.assertEqual(child.wait(timeout=20), 0)
+        self.assertTrue(done.exists())
+
+    @unittest.skipIf(os.name == "nt", "a real Ctrl+C needs a terminal of its own on Windows")
+    def test_ctrl_c_while_the_newer_copy_is_tested_leaves_nothing_running(self):
+        import signal
+        folder = self.root / "WHFM-98.7.6"
+        folder.mkdir()
+        starter, alive = folder / "start.command", folder / "alive"
+        starter.write_text(f"#!/bin/sh\nn=0\nwhile true; do n=$((n+1)); echo $n > '{alive}'; sleep 0.05; done\n")
+        starter.chmod(0o755)
+        child = self.launch(0, desktop=False, prepare=self.PREPARE + f"""
+program_update.newer_copies = lambda root: ([Path({str(folder)!r})], None)
+""")
+        deadline = time.monotonic() + 15
+        while not alive.exists() and time.monotonic() < deadline:
+            time.sleep(.05)
+        child.send_signal(signal.SIGINT)
+        output, error = child.communicate(timeout=15)
+        self.assertEqual((child.returncode, output, error), (0, "", ""))
+        last = alive.read_text()
+        time.sleep(.5)
+        self.assertEqual(alive.read_text(), last)
 
     @unittest.skipIf(os.name == "nt", "a real Ctrl+C needs a terminal of its own on Windows")
     def test_two_real_interrupts_end_a_copy_that_hangs(self):

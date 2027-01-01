@@ -138,7 +138,8 @@ class GalleryLabelTest(unittest.TestCase):
         self.assertFalse(self.library.state()["labels"])
 
     def test_optional_labels_are_not_a_pack_check_or_client_input(self):
-        self.request("settings", check_pack_updates=True, gallery_on_open=True)
+        self.request("settings", check_pack_updates=True, gallery_on_open=True, service=self.library.service,
+                     check_pack_updates_epoch=self.request("gallery/status")["epoch"])
         deadline = time.monotonic() + 4
         while self.server.pack_updates.running:
             self.assertLess(time.monotonic(), deadline)

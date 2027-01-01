@@ -207,7 +207,7 @@ class MacStartTest(unittest.TestCase):
             child.send_signal(signal.SIGINT)
             output, error = child.communicate(timeout=20)
             self.assertEqual(child.returncode, 0, error)
-            self.output = output
+            self.output, self.error = output, error
         finally:
             if child.poll() is None:
                 child.kill()
@@ -268,11 +268,12 @@ class MacStartTest(unittest.TestCase):
         with self.service() as child:
             self.wait_for("/api/health", lambda health: health["version"] == __version__, child, 30)
             before = json.loads(self.get("/api/state"))
-            self.post("/api/settings", archive=before["archive"], check_updates=True, language="fr")
+            self.post("/api/settings", archive=before["archive"], check_updates=True, language="fr", service=before["service"],
+                      check_updates_epoch=json.loads(self.get("/api/updates")).get("epoch"))
             self.wait_for("/api/updates", lambda state: state["status"] == "available", child, 15)
             self.assertEqual(self.post("/api/program/start", language="en")["phase"], "confirm")
             state = self.wait_for("/api/program", lambda state: state["phase"] in ("ready", "failed"), child, 120)
-            self.assertEqual(state, {"phase": "ready", "version": NEW, "folder": str(new)})
+            self.assertEqual(state, {"phase": "ready", "version": NEW, "folder": str(new), "previous": str(app)})
             self.assertIn(str(new), (release / "asked").read_text())
             self.assertFalse((app / "newer-version.txt").exists())  # only a running copy is named there
             self.post("/api/program/restart")
@@ -288,9 +289,14 @@ class MacStartTest(unittest.TestCase):
         for arguments, version in ((["--no-browser"], NEW), (["--no-browser", "--this-version"], __version__)):
             with self.subTest(arguments=arguments), self.service(*arguments) as child:
                 self.assertEqual(self.wait_for("/api/health", lambda health: True, child, 40)["version"], version)
-        shutil.rmtree(new)
-        with self.service("--no-browser") as child:
-            self.assertEqual(self.wait_for("/api/health", lambda health: True, child, 30)["version"], __version__)
+        (new / ".venv/bin/python").unlink()
+        for reason in (f"{new} cannot start.", f"{new} is missing or incomplete."):
+            with self.subTest(reason=reason), self.service("--no-browser") as child:
+                self.assertEqual(self.wait_for("/api/health", lambda health: True, child, 30)["version"], __version__)
+            self.assertIn(reason, self.error)
+            self.assertIn(f"Opening WHFM {__version__} instead.", self.error)
+            if new.exists():
+                shutil.rmtree(new)
 
     def test_start_reuse_and_stop(self):
         self.interpreter()

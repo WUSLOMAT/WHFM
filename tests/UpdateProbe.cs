@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Threading;
@@ -66,6 +67,18 @@ internal static class UpdateProbe {
             Refuses(()=>Offer(true,old:app.GetName().Version),"Same version");
             Refuses(()=>Offer(true,size:268435457),"Excessive size");
             object offer=Offer();
+            var dialog=app.GetType("Whfm.UpdateDialog",true);
+            const BindingFlags local=BindingFlags.Static|BindingFlags.NonPublic;
+            string title=(string)dialog.GetMethod("OfferTitle",local).Invoke(null,new[]{offer});
+            Check(title.Contains(version) && title.EndsWith(" MB"),"Windows and web use MB");
+            var failure=dialog.GetMethod("FailureMessage",local);
+            var timeout=new WebException("raw timeout",WebExceptionStatus.Timeout);
+            var streamError=new IOException("raw stream error",timeout);
+            foreach(var error in new Exception[]{timeout,streamError,new WebException("raw disconnect",WebExceptionStatus.ConnectionClosed)}) {
+                string message=(string)failure.Invoke(null,new object[]{error});
+                Check(message.Contains("try again") || message.Contains("erneut"),"Readable connection error");
+            }
+            Check((string)failure.Invoke(null,new object[]{new IOException("disk full")})=="disk full","Keep unrelated file errors");
             Refuses(()=>Verified(offer,true),"Unpublished release");
             Refuses(()=>Verified(offer,duplicate:true),"Ambiguous ZIP");
             Refuses(()=>Verified(offer,size:bytes.Length-1),"Unexpected size");
@@ -92,6 +105,12 @@ internal static class UpdateProbe {
                   start.UseShellExecute && start.Arguments=="--port 5288 --state-dir \""+arguments[3]+"\\\"",
                   "Checked restart target and quoted settings directory");
             Refuses(()=>Install(verified,root),"Existing version directory");
+            var existing=dialog.GetMethod("ExistingFolder",local);
+            string later=(string)existing.Invoke(null,new object[]{version,target});
+            Check(later.Contains("WHFM.exe") && later.Contains(version) && later.Contains(target),"Later explains the manual start");
+            string empty=Directory.CreateDirectory(Path.Combine(root,"Empty")).FullName;
+            string occupied=(string)existing.Invoke(null,new object[]{version,empty});
+            Check(!occupied.Contains("WHFM.exe") && occupied.Contains(empty),"No launcher suggested for an empty folder");
             string changed=Path.Combine(target,"web","app.js");
             File.AppendAllText(changed,"\n");
             Refuses(()=>Call(next,"Restart",config),"Changed file before restart");

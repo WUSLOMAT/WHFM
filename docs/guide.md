@@ -8,14 +8,14 @@ If you use 0.31.8 or earlier, download the latest application ZIP manually once.
 
 On first launch, choose whether WHFM should check the public [WUSLOMAT/WHFM releases](https://github.com/WUSLOMAT/WHFM/releases). Under **Settings → Updates**, you can enable **Check for program updates** and **Check for pack updates** independently.
 
-- Each enabled check runs at startup and normally once every 24 hours while WHFM is running. After a failed check, WHFM retries after an hour.
+- Turning on a check requests an update immediately. Enabled checks also run at startup and normally every 24 hours while WHFM is running. After a failed check, WHFM retries after an hour.
 - Opening the **Updates** tab runs each enabled check if more than ten minutes have passed since its last attempt. Reloading the page alone can still show an earlier result.
 - Choose **Check now** beside the setting you enabled to request a fresh result. Checking does not install anything.
-- **Last checked** shows the last successful check in local time, including the date for earlier days. If a later attempt fails, WHFM keeps the link to any update it already found.
+- **Last checked** shows the last successful check in local time, including the date for earlier days. If a later attempt fails, WHFM keeps the link to any update it already found during that service session.
 
 When a new version is available, look under the logo in the sidebar or open **Settings → Updates**. The program check requests release information from GitHub. Your library, player IDs and account credentials stay on your device. GitHub receives the request from your network. The release page opens only when you follow the link.
 
-In a Windows desktop window that started its own service, **Download and install update** opens a confirmation with version, size and folder. After installation, save your work before choosing **Restart now**. **Later** leaves the verified files in a new folder next to the current copy. Open the new executable there if you postpone the restart. Existing Windows shortcuts still point to the earlier folder. See [Windows updates](../desktop/README.md#updating-the-portable-windows-app).
+In a Windows desktop window that started its own service, **Download and install update** opens a confirmation with version, size and folder. After installation, save your work before choosing **Restart now**. **Later** leaves the verified files in a new folder next to the current copy. Open the new executable there if you postpone the restart. Existing Windows shortcuts still point to the earlier folder. When starting the new executable yourself, pass your custom `--state-dir` and `--port` again, if you use them. See [Windows updates](../desktop/README.md#updating-the-portable-windows-app).
 
 On macOS, start WHFM with **start.command**. If **Download and install update** is available, review the source, version and destination in the macOS dialog. Confirm there to download the ZIP. WHFM prepares a separate folder. Save changes in all open WHFM tabs and wait for transfers to finish before choosing **Restart now**. See [updating on macOS](macos.md#update) for setup, restart and how to reopen the previous version.
 

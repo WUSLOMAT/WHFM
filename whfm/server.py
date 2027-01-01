@@ -58,6 +58,7 @@ class Server(ThreadingHTTPServer):
         self.updates = updates.UpdateCheck(updates.RELEASE_REPOSITORY, library.config["check_updates"])
         self.gallery = gallery.Gallery(gallery.GALLERY_REPOSITORY, on_open=library.config["gallery_on_open"])
         self.pack_updates = updates.UpdateCheck(self.gallery.repository, library.config["check_pack_updates"], gallery.fetch_catalog)
+        self.update_checks = {"check_updates": self.updates, "check_pack_updates": self.pack_updates}
         # Screenshots being converted outside the lock; switching the library folder waits for them, so that a screenshot
         # started for one library is stored there (as when the conversion still held the lock).
         self.converting = 0
@@ -743,14 +744,14 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/health":
                 return self.respond({"app": "WHFM", "version": __version__, "state_dir": str(library.state_dir)})
             if url.path == "/api/updates":
-                return self.respond(self.server.updates.snapshot())
+                return self.respond({**self.server.updates.snapshot(), "service": library.service})
             if url.path == "/api/program":
                 program = self.server.program
                 return self.respond(program.snapshot() if program else {"phase": "off"})
             if url.path == "/api/gallery/status":
                 status = self.server.pack_updates.snapshot()
                 items = status.pop("release") or []
-                return self.respond({**status, "items": items, "gallery_on_open": self.server.gallery.on_open})
+                return self.respond({**status, "service": library.service, "items": items, "gallery_on_open": self.server.gallery.on_open})
             if url.path.startswith("/api/gallery/image/"):
                 query = parse_qs(url.query)
                 identifier = url.path.rsplit("/", 1)[1]
@@ -880,6 +881,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get_content_type() != ("application/octet-stream" if upload else "application/json"):
             return self.refuse("invalid_request", 400)
         privacy_hold = None
+        paused_checks = []
         if url.path == "/api/creators/scan":
             generation = self.server.library.creator_scan.prepare()
         try:
@@ -962,6 +964,12 @@ class Handler(BaseHTTPRequestHandler):
                     if type(epoch) is not int or epoch < 0:
                         raise LibraryError("invalid_request")
             if body.get("archive") == str(self.server.library.archive):
+                if url.path == "/api/settings":
+                    # A queued disable must stop requests even while a file operation owns the library.
+                    for key, checker in self.server.update_checks.items():
+                        if body.get(key) is False:
+                            checker.pause_for_disable()
+                            paused_checks.append(checker)
                 if url.path == "/api/settings" and body.get("never_lookup") is True:
                     # Block even a newly queued scan until the saved setting is known.
                     privacy_hold = self.server.library.creator_scan
@@ -1060,10 +1068,11 @@ class Handler(BaseHTTPRequestHandler):
                         if (body.get("service") != library.service or type(body.get("operation_epoch")) is not int
                                 or body["operation_epoch"] != scan["operation_epoch"]):
                             raise LibraryError("creator_cancelled")
-                    checks = {"check_updates": self.server.updates, "check_pack_updates": self.server.pack_updates}
+                    checks = self.server.update_checks
                     for key, checker in checks.items():
-                        if body.get(key) is False:
-                            checker.pause_for_disable()
+                        if body.get(key) is True and (body.get("service") != library.service or
+                                                      not checker.can_enable(body.get(key + "_epoch"))):
+                            raise LibraryError("update_changed", service=library.service, epoch=checker.snapshot()["epoch"])
                     if body.get("gallery_on_open") is False:
                         self.server.gallery.configure(False)
                     try:
@@ -1076,6 +1085,9 @@ class Handler(BaseHTTPRequestHandler):
                                 checker.configure(library.config[key])
                                 if body[key] is True and library.config[key] is True:
                                     checker.start_if_due()
+                    for key, checker in checks.items():
+                        if key in body:
+                            result[key + "_epoch"] = checker.snapshot()["epoch"]
                     if body["archive"] != str(library.archive):
                         self.server.archive_generation += 1
                         self.server.gallery.reset()
@@ -1180,6 +1192,8 @@ class Handler(BaseHTTPRequestHandler):
                         result = library.reveal(body["path"])
                 else:
                     result, status = {"error": "not_found"}, 404
+            while paused_checks:
+                paused_checks.pop().finish_disable()
             if privacy_hold is not None:
                 privacy_hold.finish_privacy_change()
                 privacy_hold = None
@@ -1195,5 +1209,7 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             self.respond({"error": "operation_failed"}, 500)
         finally:
+            for checker in paused_checks:
+                checker.finish_disable()
             if privacy_hold is not None:
                 privacy_hold.finish_privacy_change()

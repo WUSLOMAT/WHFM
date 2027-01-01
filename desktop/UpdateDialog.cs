@@ -1,5 +1,8 @@
 using System;
 using System.Drawing;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -78,11 +81,18 @@ namespace Whfm {
                     if (System.IO.Directory.Exists(Installed.Folder)) { Ready(); return; }
                 }
                 Installed = null;
-                heading.Text = "WHFM " + offer.Version + "   ·   " + (offer.Size / 1048576.0).ToString("0.0") + " MiB";
+                string target = offer.Target(config.Root);
+                heading.Text = OfferTitle(offer);
+                if (Directory.Exists(target) || File.Exists(target)) {
+                    // Across sessions we no longer have the file hashes from the verified ZIP.
+                    detail.Text = ExistingFolder(offer.Version, target);
+                    secondary.Text = Config.Text("Close","Schließen");
+                    return;
+                }
                 detail.Text = Config.Text(
                     "Download the portable app from github.com/WUSLOMAT/WHFM and install it in a new folder? Keep your current version and back up your library first.",
                     "Die portable App von github.com/WUSLOMAT/WHFM laden und in einem neuen Ordner installieren? Die bisherige Version bleibt erhalten. Sichere vorher deine Bibliothek.")
-                    + Environment.NewLine + Environment.NewLine + offer.Target(config.Root);
+                    + Environment.NewLine + Environment.NewLine + target;
                 primary.Visible = true;
             } catch (Exception ex) { Failed(ex); }
             finally { EndWork(); }
@@ -127,11 +137,35 @@ namespace Whfm {
             secondary.Focus();
         }
 
+        static string OfferTitle(ProgramUpdate release) =>
+            "WHFM " + release.Version + "   ·   " + (release.Size / 1048576.0).ToString("0.0") + " MB";
+
+        static string ExistingFolder(string version, string target) {
+            string message = Config.Text("This location is already in use. WHFM will leave it unchanged.",
+                "Dieses Ziel ist schon belegt. WHFM lässt es unverändert.");
+            if (File.Exists(Path.Combine(target, "WHFM.exe")))
+                message += Config.Text(" If you already installed WHFM " + version + " here, open WHFM.exe in this folder.",
+                    " Falls du WHFM " + version + " hier schon installiert hast, öffne WHFM.exe in diesem Ordner.");
+            return message + Environment.NewLine + Environment.NewLine + target;
+        }
+
+        static string FailureMessage(Exception error) {
+            for (Exception cause = error; cause != null; cause = cause.InnerException) {
+                if (cause is TimeoutException || cause is SocketException ||
+                    cause is WebException web && (web.Status == WebExceptionStatus.Timeout ||
+                        web.Status == WebExceptionStatus.ConnectionClosed || web.Status == WebExceptionStatus.ReceiveFailure ||
+                        web.Status == WebExceptionStatus.ConnectFailure || web.Status == WebExceptionStatus.KeepAliveFailure))
+                    return Config.Text("The connection was interrupted. Check your internet connection and try again.",
+                        "Die Verbindung wurde unterbrochen. Prüfe deine Internetverbindung und versuche es erneut.");
+            }
+            return error.Message;
+        }
+
         void Failed(Exception error) {
             heading.Text = Config.Text("Update not installed", "Update nicht installiert");
             detail.Text = Config.Text("Your current version is unchanged. You can also open the release on GitHub.",
                 "Deine bisherige Version bleibt erhalten. Du kannst den Release auch auf GitHub öffnen.")
-                + Environment.NewLine + Environment.NewLine + error.Message;
+                + Environment.NewLine + Environment.NewLine + FailureMessage(error);
             bar.Visible = primary.Visible = false;
             secondary.Text = Config.Text("Close","Schließen");
         }

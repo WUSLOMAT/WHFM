@@ -1,4 +1,4 @@
-let updateState, wantedUpdateChoice, updateRead = 0, updateTimer;
+let updateState, wantedUpdateChoice, wantedPackChoice, updateRead = 0, updateTimer;
 const updateChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("whfm-update-preferences") : null;
 const pendingPreferences = new Map();
 const requestingChecks = new Map();
@@ -38,7 +38,7 @@ function showCheck(packs, snapshot, message) {
       const date = new Date(snapshot.checked_at * 1000);
       const today = date.toDateString() === new Date().toDateString();
       const time = date.toLocaleString(lang, {dateStyle:today ? undefined : "medium", timeStyle:"short"});
-      parts.push(t("update_checked_at", {time}));
+      parts.push(t(snapshot.failed ? "update_last_success" : "update_checked_at", {time}));
     }
     message = parts.filter(Boolean).join(" · ");
   }
@@ -57,9 +57,11 @@ async function requestCheck(packs, trigger) {
   if (trigger === "manual") renderStatus();
   try {
     // The service checks consent and elapsed time under its lock, also for a tab that has missed a change.
-    await api("updates/check", {target:packs ? "packs" : "program", trigger});
+    // A background check must not switch libraries and close a form with unsaved edits.
+    await api("updates/check", {target:packs ? "packs" : "program", trigger}, true);
   } catch (error) {
-    if (trigger === "manual") toast(error.message, true);
+    if (error.code === "library_changed" && $("#settings-dialog").open) formError($("#settings-form"), error.message);
+    else if (trigger === "manual") toast(error.message, true);
   } finally {
     if (requestingChecks.get(packs) === trigger) {
       requestingChecks.delete(packs);
@@ -74,7 +76,7 @@ function refreshUpdateTab() {
   requestCheck(true, "open");
 }
 
-function preferenceChange(packs, phase, id, value) {
+function preferenceChange(packs, phase, id, value, epoch, service) {
   const pending = pendingPreferences.get(packs);
   if (phase !== "start" && pending && pending.id !== id) return;
   if (phase === "saved") pendingPreferences.delete(packs);
@@ -82,20 +84,20 @@ function preferenceChange(packs, phase, id, value) {
   if (packs) {
     galleryRequest++;
     galleryState = {...galleryState, items:[], status:"waiting", checked_at:null};
-    if (phase === "saved") galleryState.preference = value;
+    if (phase === "saved") Object.assign(galleryState, {preference:value, epoch, service});
     showPackSettings();
     if (packView) renderPackView();
   } else {
     updateRead++;
     updateState = {...updateState, release:null, status:"waiting", checked_at:null};
-    if (phase === "saved") updateState.preference = value;
+    if (phase === "saved") Object.assign(updateState, {preference:value, epoch, service});
     renderUpdates();
   }
 }
 
-function announcePreference(packs, phase, id, value) {
-  preferenceChange(packs, phase, id, value);
-  updateChannel?.postMessage({packs, phase, id, value});
+function announcePreference(packs, phase, id, value, epoch, service) {
+  preferenceChange(packs, phase, id, value, epoch, service);
+  updateChannel?.postMessage({packs, phase, id, value, epoch, service});
 }
 
 function renderUpdates() {
@@ -108,7 +110,8 @@ function renderUpdates() {
   const checkbox = settings.querySelector("input");
   checkbox.checked = (wantedUpdateChoice ?? preference) === true;
   checkbox.indeterminate = pendingPreferences.get(false)?.phase === "unknown";
-  for (const control of [checkbox, $("#updates-offline"), $("#updates-enable")]) control.disabled = wantedUpdateChoice !== undefined;
+  checkbox.setAttribute("aria-disabled", String(wantedUpdateChoice !== undefined));
+  for (const control of [$("#updates-offline"), $("#updates-enable")]) control.disabled = wantedUpdateChoice !== undefined;
   const release = configured && preference === true ? updateState.release : null;
   const program = renderProgram(release);
   notice.hidden = !program && !release;
@@ -153,36 +156,60 @@ async function readUpdateStatus() {
   }
 }
 
-async function saveUpdateChoice(preference) {
-  if (wantedUpdateChoice !== undefined) return;
-  wantedUpdateChoice = preference;
+async function saveUpdateChoice(preference, packs = false) {
+  if ((packs ? wantedPackChoice : wantedUpdateChoice) !== undefined) return;
+  const key = packs ? "check_pack_updates" : "check_updates";
+  const snapshot = packs ? galleryState : updateState;
+  // The library view may predate a service restart. Only use the pair this status reported.
+  const permission = preference ? {service:snapshot.service, [key + "_epoch"]:snapshot.epoch} : {};
+  if ($("#settings-dialog").open) formError($("#settings-form"));
+  if (packs) wantedPackChoice = preference;
+  else wantedUpdateChoice = preference;
   const id = crypto.randomUUID();
-  announcePreference(false, "start", id, preference);
-  clearTimeout(updateTimer);
-  updateRead++;  // a reply with the old preference must not replace the new choice
-  renderUpdates();
+  announcePreference(packs, "start", id, preference);
+  clearTimeout(packs ? galleryTimer : updateTimer);
   try {
-    take(await api("settings", {check_updates: preference}));
-    announcePreference(false, "saved", id, preference);
+    const saved = await api("settings", {[key]:preference, ...permission});
+    take(saved);
+    announcePreference(packs, "saved", id, preference, saved[key + "_epoch"], saved.service);
   } catch (error) {
-    announcePreference(false, "unknown", id, preference);
-    toast(error.message, true);
+    announcePreference(packs, "unknown", id, preference);
+    // Keep a retry tied to the rejecting service even if its status response has not arrived yet.
+    if (error.code === "update_changed" && error.values?.service) {
+      const {service, epoch} = error.values;
+      Object.assign(packs ? galleryState : updateState, {service, epoch});
+    }
+    const message = error.code === "update_changed" ? t("update_unconfirmed") : error.message;
+    if ($("#settings-dialog").open) formError($("#settings-form"), message);
+    else toast(message, true);
   } finally {
-    wantedUpdateChoice = undefined;
-    renderUpdates();
-    await readUpdateStatus();
+    if (packs) {
+      wantedPackChoice = undefined;
+      showPackSettings();
+      if (packView) renderPackView();
+      await readGalleryStatus();
+    } else {
+      wantedUpdateChoice = undefined;
+      renderUpdates();
+      await readUpdateStatus();
+    }
   }
 }
 
 async function startUpdates() {
   if (updateChannel) updateChannel.onmessage = ({data}) => {
-    preferenceChange(data.packs, data.phase, data.id, data.value);
+    preferenceChange(data.packs, data.phase, data.id, data.value, data.epoch, data.service);
     if (data.packs) readGalleryStatus();
     else readUpdateStatus();
   };
   $("#updates-enable").onclick = () => saveUpdateChoice(true);
   $("#updates-offline").onclick = () => saveUpdateChoice(false);
-  $("#update-settings input").onchange = event => saveUpdateChoice(event.target.checked);
+  for (const packs of [false, true]) {
+    const checkbox = $(packs ? "#pack-update-settings input" : "#update-settings input");
+    // Keep keyboard focus while saving, without accepting a second toggle during the write.
+    checkbox.onclick = event => { if (checkbox.getAttribute("aria-disabled") === "true") event.preventDefault(); };
+    checkbox.onchange = () => saveUpdateChoice(checkbox.checked, packs);
+  }
   $("#update-check-now").onclick = () => requestCheck(false, "manual");
   $("#pack-update-check-now").onclick = () => requestCheck(true, "manual");
   await readUpdateStatus();

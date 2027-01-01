@@ -1,6 +1,6 @@
 # Wuslo's Halo File Manager (WHFM)
 
-**0.35.0 · Windows x64 · [macOS browser preview](#macos-browser-preview)** · [What's new](CHANGELOG.md)
+**0.35.1 · Windows x64 · [macOS browser preview](#macos-browser-preview)** · [What's new](CHANGELOG.md)
 
 **Quick start** · [Español](docs/start/es.md) · [Français](docs/start/fr.md) · [Italiano](docs/start/it.md) · [Norsk bokmål](docs/start/nb.md) · [Polski](docs/start/pl.md) · [Português (Brasil)](docs/start/pt-BR.md) · [Русский](docs/start/ru.md)
 

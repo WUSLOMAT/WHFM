@@ -231,7 +231,8 @@ class GalleryOpenTest(unittest.TestCase):
         self.request("settings", gallery_on_open=True)
         self.visit()
         self.item["version"] += 1
-        self.request("settings", check_pack_updates=True)
+        self.request("settings", check_pack_updates=True, service=self.library.service,
+                     check_pack_updates_epoch=self.request("gallery/status")["epoch"])
         deadline = time.monotonic() + 4
         while self.server.pack_updates.running:
             self.assertLess(time.monotonic(), deadline)

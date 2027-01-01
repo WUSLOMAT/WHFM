@@ -81,6 +81,8 @@ class GalleryTest(unittest.TestCase):
             yield stream
 
     def request(self, route, **values):
+        if values.get("check_pack_updates") is True:
+            values.update(service=self.library.service, check_pack_updates_epoch=self.request("gallery/status")["epoch"])
         request = Request(self.url + "/api/" + route)
         if values:
             request.add_header("Content-Type", "application/json")

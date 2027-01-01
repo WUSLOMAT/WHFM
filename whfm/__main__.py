@@ -7,6 +7,7 @@ if sys.version_info < (3, 12):  # before the other modules, which use 3.12
                      "delete the .venv folder in the WHFM folder if there is one, and start start.cmd again.")
 
 import argparse
+from contextlib import suppress
 import os
 import signal
 from http.client import HTTPConnection, HTTPException
@@ -91,14 +92,39 @@ def watch_launcher(server):
 
 
 def stop_now(number, frame):
-    os.write(1, b"Stopped. WHFM checks unfinished files at the next start.\n")
+    with suppress(OSError):
+        os.write(1, b"Stopped. WHFM checks unfinished files at the next start.\n")
     os._exit(130)  # waits for no request and no copy
 
 
-def interrupt(number, frame):
-    """The first Ctrl+C. From here on the next one counts at any moment, also while the end already waits for a copy."""
-    signal.signal(signal.SIGINT, stop_now)
-    raise KeyboardInterrupt
+class Ending:
+    """How start.command on macOS ends: the first Ctrl+C and a closed Terminal window let accepted work finish. A second Ctrl+C
+    counts at any moment, also while the end already waits for a copy."""
+    hang_up = getattr(signal, "SIGHUP", None)
+
+    def __init__(self):
+        self.server = None
+        signal.signal(signal.SIGINT, self.first)
+        if self.hang_up and signal.getsignal(self.hang_up) is not signal.SIG_IGN:  # nohup
+            signal.signal(self.hang_up, self.first)
+
+    def first(self, number, frame):
+        signal.signal(signal.SIGINT, stop_now)
+        if self.hang_up and signal.getsignal(self.hang_up) is not signal.SIG_IGN:
+            signal.signal(self.hang_up, self.silence)
+        if number == self.hang_up:
+            self.silence()
+        if self.server is not None and self.server.stopping.is_set():
+            self.server.program.restart = None  # the end after "Restart now" already waits; no new version follows
+            return
+        raise KeyboardInterrupt
+
+    def silence(self, *_):
+        """Nobody reads Terminal any more, and writing there would fail."""
+        nowhere = os.open(os.devnull, os.O_WRONLY)
+        for stream in (1, 2):
+            os.dup2(nowhere, stream)
+        os.close(nowhere)
 
 
 def serve(server):
@@ -221,11 +247,15 @@ def main():
         return
     # start.command on macOS: WHFM can hand over to a new version, so it finishes accepted work at its end, as the Windows app does.
     replaceable = program_update.available()
-    if replaceable and not args.this_version:
-        program_update.open_newest(sys.argv[1:])
-    if replaceable:
-        signal.signal(signal.SIGINT, interrupt)
-    server = bind_service(DesktopServer if replaceable else Server, args.port, state_dir)
+    ending = Ending() if replaceable else None
+    try:
+        if replaceable and not args.this_version:
+            program_update.open_newest(sys.argv[1:])
+        server = bind_service(DesktopServer if replaceable else Server, args.port, state_dir)
+    except KeyboardInterrupt:
+        if not replaceable:
+            raise
+        return
     if server is None:
         url = f"http://127.0.0.1:{args.port}"
         print(f"WHFM is already running: {url}")
@@ -249,6 +279,7 @@ def main():
                 print(f"WHFM {__version__}: {url}\nData: {state_dir}\nPress Ctrl+C to stop.", flush=True)
                 if replaceable:
                     server.program = program_update.ProgramUpdate(server.updates)
+                    ending.server = server
                     program_update.note_previous()
                 if not args.no_browser:
                     webbrowser.open(url)
@@ -263,14 +294,16 @@ def main():
     except KeyboardInterrupt:
         if not replaceable:
             raise
-        stop_now(None, None)  # Ctrl+C while the end after "Restart now" waited for a copy
+        stop_now(None, None)
     if not replaceable:
         return
     if library is not None:
         library.close()
     prepared = server.program and server.program.restart
     if prepared:
-        program_update.hand_over(prepared, server.server_port, state_dir, server.close_error)
+        ending.server = None
+        with suppress(KeyboardInterrupt):
+            program_update.hand_over(prepared, server.server_port, state_dir, server.close_error)
     elif server.close_error:
         raise SystemExit(server.close_error)
 
